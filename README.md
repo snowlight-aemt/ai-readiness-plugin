@@ -5,7 +5,8 @@
 | 구성 | 내용 |
 |------|------|
 | `skills/ai-readiness-cartography/` | 100점(7개 카테고리) 채점 + 근거 JSON + 한 장짜리 HTML 대시보드. 호출: `/ai-readiness:ai-readiness-cartography` |
-| `hooks/` | `git commit` 직전에 위 스킬을 헤드리스로 실행해 `report/readiness-<날짜>.html`을 만들고 커밋에 포함 |
+| `hooks/readiness-report.sh` | `git commit` 직전에 위 스킬을 헤드리스로 실행해 `report/readiness-<날짜>.html`을 만들고 커밋에 포함 |
+| `hooks/tdd-guard.sh` | Edit/Write로 JS/TS 구현 파일을 쓰기 전에 테스트 파일이 있는지 확인하고, 없으면 차단 |
 
 ## 설치
 
@@ -19,12 +20,22 @@
 
 ## 훅 동작
 
+### readiness-report
+
 - 대상: Bash로 실행하는 `git commit`, `git -C <dir> commit` (`git status`, `git commit-tree` 등은 제외)
 - 동기 실행이라 커밋이 스킬 실행 시간(수 분)만큼 지연된다. 같은 날 여러 번 커밋하면 같은 파일을 덮어쓴다.
 - 리포트 생성이 실패해도 커밋은 막지 않고 경고만 표시한다.
 - 우회: `READINESS_SKIP=1 git commit ...`
 - 자식 `claude -p`는 `--dangerously-skip-permissions`로 실행된다 (헤드리스라 권한 프롬프트에 답할 수 없음).
 - 의존: `jq`, `claude`, `git`, Python 3.11+ (스킬)
+
+### tdd-guard
+
+- 대상: Edit/Write로 쓰는 `.ts`, `.tsx`, `.js`, `.jsx` 파일
+- 같은 폴더의 `<이름>.test.*`/`<이름>.spec.*`, `__tests__/<이름>.test.*`, `src/__tests__/<이름>.test.*` 중 하나가 있어야 허용
+- 예외(항상 허용): 테스트 파일 자체, 설정·스타일·문서 파일(`.json`, `.css`, `.md`, `*.config.*` 등), `types/`, Next.js 프레임워크 파일(`page`, `layout`, `loading`, `error`, `not-found`)
+- 플러그인을 켠 모든 프로젝트에 적용된다. 테스트가 없는 기존 JS/TS 파일은 수정도 막힌다.
+- 의존: `jq`
 
 ## 라이선스
 

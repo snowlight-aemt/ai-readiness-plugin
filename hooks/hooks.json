@@ -1,5 +1,5 @@
 {
-  "description": "git commit 직전에 AI-readiness 리포트를 생성해 커밋에 포함한다 (실패해도 커밋은 막지 않음)",
+  "description": "git commit 직전에 AI-readiness 리포트를 생성해 커밋에 포함한다 (실패해도 커밋은 막지 않음). Edit/Write 시 테스트 파일이 없는 구현 코드 작성을 차단한다 (TDD 가드)",
   "hooks": {
     "PreToolUse": [
       {
@@ -10,6 +10,15 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/readiness-report.sh\"",
             "timeout": 900,
             "statusMessage": "AI-readiness 리포트 생성 중... (git commit 직전, 수 분 소요)"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/tdd-guard.sh\""
           }
         ]
       }
