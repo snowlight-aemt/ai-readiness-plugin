@@ -1,0 +1,15 @@
+{
+  "name": "ai-readiness-local",
+  "owner": {
+    "name": "snowlight-aemt"
+  },
+  "description": "AI-readiness 채점 스킬과 git commit 직전 리포트 생성 훅을 제공하는 로컬 마켓플레이스",
+  "plugins": [
+    {
+      "name": "ai-readiness",
+      "source": "./",
+      "description": "AI-readiness 채점 스킬(/ai-readiness-cartography)과 git commit 직전 리포트 생성 훅",
+      "version": "1.0.0"
+    }
+  ]
+}
