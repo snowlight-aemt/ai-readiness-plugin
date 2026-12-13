@@ -5,6 +5,7 @@
 | 구성 | 내용 |
 |------|------|
 | `skills/ai-readiness-cartography/` | 100점(7개 카테고리) 채점 + 근거 JSON + 한 장짜리 HTML 대시보드. 호출: `/ai-readiness:ai-readiness-cartography` |
+| `skills/harness/` | 문서(PRD·ADR·ARCHITECTURE) 부트스트랩 → step 설계 → `phases/` 생성 → `execute.py`로 step별 헤드리스 실행·자가 교정·커밋. 호출: `/ai-readiness:harness` |
 | `hooks/readiness-report.sh` | `git commit` 직전에 위 스킬을 헤드리스로 실행해 `report/readiness-<날짜>.html`을 만들고 커밋에 포함 |
 | `hooks/tdd-guard.sh` | Edit/Write로 JS/TS 구현 파일을 쓰기 전에 테스트 파일이 있는지 확인하고, 없으면 차단 |
 
@@ -17,6 +18,15 @@
 
 설치 후 `/hooks`를 한 번 열거나 세션을 재시작해야 훅이 로드됩니다.
 설치 없이 한 세션만 써 보려면: `claude --plugin-dir /Users/snowlight/workspace/sendbox/202612/ai-readiness-plugin`
+
+## 스킬: harness
+
+- `execute.py`는 **실행한 폴더를 프로젝트 루트로** 쓴다. 프로젝트 루트(`phases/`가 있는 폴더)에서 실행한다:
+  `python3 <harness 스킬 디렉토리>/scripts/execute.py <task-name>`
+- step마다 `claude -p --dangerously-skip-permissions`를 실행하고, 브랜치 `feat-<task-name>`에 step별로 커밋한다.
+- git 저장소에 커밋이 하나 이상 있어야 한다 (SKILL.md 0단계 5번이 준비한다).
+- 테스트: `cd skills/harness/scripts && uvx pytest -q test_execute.py`
+- 의존: `git`, `claude`, Python 3
 
 ## 훅 동작
 
