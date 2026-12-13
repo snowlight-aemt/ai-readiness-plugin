@@ -6,6 +6,7 @@
 |------|------|
 | `skills/ai-readiness-cartography/` | 100점(7개 카테고리) 채점 + 근거 JSON + 한 장짜리 HTML 대시보드. 호출: `/ai-readiness:ai-readiness-cartography` |
 | `skills/harness/` | 문서(PRD·ADR·ARCHITECTURE) 부트스트랩 → step 설계 → `phases/` 생성 → `execute.py`로 step별 헤드리스 실행·자가 교정·커밋. 호출: `/ai-readiness:harness` |
+| `skills/improve-token-efficiency/` | 이 프로젝트의 Claude Code 세션 기록(`~/.claude/projects`)으로 토큰·API 정가 환산 금액·캐시 적중률·어림 점수를 세고 HTML 보고서 생성. 호출: `/ai-readiness:improve-token-efficiency` |
 | `hooks/readiness-report.sh` | `git commit` 직전에 위 스킬을 헤드리스로 실행해 `report/readiness-<날짜>.html`을 만들고 커밋에 포함 |
 | `hooks/tdd-guard.sh` | Edit/Write로 JS/TS 구현 파일을 쓰기 전에 테스트 파일이 있는지 확인하고, 없으면 차단 |
 
@@ -27,6 +28,14 @@
 - git 저장소에 커밋이 하나 이상 있어야 한다 (SKILL.md 0단계 5번이 준비한다).
 - 테스트: `cd skills/harness/scripts && uvx pytest -q test_execute.py`
 - 의존: `git`, `claude`, Python 3
+
+## 스킬: improve-token-efficiency
+
+- 원본: [jha0313/skills_repo](https://github.com/jha0313/skills_repo/tree/main/improve-token-efficiency) (MIT, 커밋 `7047d5e`)를 수정 없이 가져옴
+- 결과는 실행한 폴더의 `./token-report/`(0600 권한, 새로 만들면 `.gitignore` 포함)에 쓴다. 세션 id·프로젝트 이름이 들어 있으니 공유에 주의.
+- 금액은 API 정가 환산 추정이며 구독 청구액이 아니다. 가격표: `references/pricing.json`(90일 지나면 경고)
+- 테스트: `python3 -I skills/improve-token-efficiency/tests/run_tests.py`
+- 의존: Python 3.11+ (추가 패키지·네트워크 없음)
 
 ## 훅 동작
 
