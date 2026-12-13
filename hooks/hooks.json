@@ -3,17 +3,6 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/readiness-report.sh\"",
-            "timeout": 900,
-            "statusMessage": "AI-readiness 리포트 생성 중... (git commit 직전, 수 분 소요)"
-          }
-        ]
-      },
-      {
         "matcher": "Edit|Write",
         "hooks": [
           {
