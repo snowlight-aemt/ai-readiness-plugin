@@ -51,7 +51,7 @@
 ### tdd-guard
 
 - 대상: Edit/Write로 쓰는 `.ts`, `.tsx`, `.js`, `.jsx` 파일
-- 같은 폴더의 `<이름>.test.*`/`<이름>.spec.*`, `__tests__/<이름>.test.*`, `src/__tests__/<이름>.test.*` 중 하나가 있어야 허용
+- 같은 폴더의 `<이름>.test.*`/`<이름>.spec.*`, `__tests__/<이름>.test.*`, `src/__tests__/<이름>.test.*`, `tests/<이름>.test.*`/`tests/<이름>.spec.*`(같은 폴더·부모 폴더·프로젝트 루트) 중 하나가 있어야 허용
 - 예외(항상 허용): 테스트 파일 자체, 설정·스타일·문서 파일(`.json`, `.css`, `.md`, `*.config.*` 등), `types/`, Next.js 프레임워크 파일(`page`, `layout`, `loading`, `error`, `not-found`)
 - 플러그인을 켠 모든 프로젝트에 적용된다. 테스트가 없는 기존 JS/TS 파일은 수정도 막힌다.
 - 의존: `jq`

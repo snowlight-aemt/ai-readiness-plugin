@@ -1,6 +1,6 @@
 {
   "name": "ai-readiness",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "저장소가 코딩 에이전트와 일할 준비가 됐는지 채점하는 /ai-readiness-cartography 스킬, 문서 기반으로 step을 설계·자동 실행하는 /harness 스킬, 세션 기록으로 토큰·비용을 분석하는 /improve-token-efficiency 스킬, git commit 직전에 HTML 리포트를 자동 생성하는 훅, 테스트 없는 구현 코드 작성을 막는 TDD 가드 훅",
   "author": {
     "name": "snowlight-aemt"

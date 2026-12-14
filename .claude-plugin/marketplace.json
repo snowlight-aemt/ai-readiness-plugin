@@ -9,7 +9,7 @@
       "name": "ai-readiness",
       "source": "./",
       "description": "AI-readiness 채점 스킬(/ai-readiness-cartography), step 설계·자동 실행 스킬(/harness), 토큰 효율 분석 스킬(/improve-token-efficiency), git commit 직전 리포트 생성 훅, TDD 가드 훅",
-      "version": "1.4.0"
+      "version": "1.4.1"
     }
   ]
 }

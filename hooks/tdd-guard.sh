@@ -68,11 +68,25 @@ case "$FILE_PATH" in
       done
     fi
 
-    # src/__tests__/ 루트 테스트 폴더
+    # tests/ 폴더 (같은 폴더 또는 부모 폴더)
+    if [ "$TEST_FOUND" = false ]; then
+      for EXT in ts tsx js jsx; do
+        for TESTS_DIR in "${DIR}/tests" "${PARENT}/tests"; do
+          if [ -f "${TESTS_DIR}/${BASENAME}.test.${EXT}" ] || [ -f "${TESTS_DIR}/${BASENAME}.spec.${EXT}" ]; then
+            TEST_FOUND=true
+            break 2
+          fi
+        done
+      done
+    fi
+
+    # src/__tests__/ 또는 tests/ 루트 테스트 폴더
     if [ "$TEST_FOUND" = false ]; then
       PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo ".")
       for EXT in ts tsx js jsx; do
-        if [ -f "${PROJECT_ROOT}/src/__tests__/${BASENAME}.test.${EXT}" ]; then
+        if [ -f "${PROJECT_ROOT}/src/__tests__/${BASENAME}.test.${EXT}" ] \
+          || [ -f "${PROJECT_ROOT}/tests/${BASENAME}.test.${EXT}" ] \
+          || [ -f "${PROJECT_ROOT}/tests/${BASENAME}.spec.${EXT}" ]; then
           TEST_FOUND=true
           break
         fi
