@@ -1,5 +1,5 @@
 {
-  "description": "git commit 직전에 AI-readiness 리포트를 생성해 커밋에 포함한다 (실패해도 커밋은 막지 않음). Edit/Write 시 테스트 파일이 없는 구현 코드 작성을 차단한다 (TDD 가드)",
+  "description": "git commit 직전에 AI-readiness 리포트를 생성해 커밋에 포함한다 (실패해도 커밋은 막지 않음). Edit/Write 시 테스트 파일이 없는 구현 코드 작성을 차단한다 (TDD 가드). 세션 누적 토큰이 임계값의 배수를 넘을 때마다 도구 실행 전에 확인을 요청한다 (Cost Gate)",
   "hooks": {
     "PreToolUse": [
       {
@@ -8,6 +8,15 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/tdd-guard.sh\""
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/cost-gate.sh\""
           }
         ]
       }

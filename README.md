@@ -9,6 +9,7 @@
 | `skills/improve-token-efficiency/` | 이 프로젝트의 Claude Code 세션 기록(`~/.claude/projects`)으로 토큰·API 정가 환산 금액·캐시 적중률·어림 점수를 세고 HTML 보고서 생성. 호출: `/ai-readiness:improve-token-efficiency` |
 | `hooks/readiness-report.sh` | `git commit` 직전에 위 스킬을 헤드리스로 실행해 `report/readiness-<날짜>.html`을 만들고 커밋에 포함 |
 | `hooks/tdd-guard.sh` | Edit/Write로 JS/TS 구현 파일을 쓰기 전에 테스트 파일이 있는지 확인하고, 없으면 차단 |
+| `hooks/cost-gate.sh` | 세션 누적 토큰이 임계값(기본 5M)의 배수를 넘을 때마다 도구 실행을 멈추고 계속할지 확인 요청 |
 
 ## 설치
 
@@ -54,6 +55,17 @@
 - 같은 폴더의 `<이름>.test.*`/`<이름>.spec.*`, `__tests__/<이름>.test.*`, `src/__tests__/<이름>.test.*`, `tests/<이름>.test.*`/`tests/<이름>.spec.*`(같은 폴더·부모 폴더·프로젝트 루트) 중 하나가 있어야 허용
 - 예외(항상 허용): 테스트 파일 자체, 설정·스타일·문서 파일(`.json`, `.css`, `.md`, `*.config.*` 등), `types/`, Next.js 프레임워크 파일(`page`, `layout`, `loading`, `error`, `not-found`)
 - 플러그인을 켠 모든 프로젝트에 적용된다. 테스트가 없는 기존 JS/TS 파일은 수정도 막힌다.
+- 의존: `jq`
+
+### cost-gate
+
+- 대상: 모든 도구 호출 직전(PreToolUse `*`)
+- 세션 기록(`transcript_path`)의 응답 usage를 `message.id` 기준으로 중복 제거해 `input + cache_write + cache_read + output`을 합산한다.
+- 합계가 임계값의 1배·2배·3배…를 처음 넘을 때마다 `permissionDecision: "ask"`로 실행을 멈추고 확인을 요청한다. 같은 구간에서는 다시 묻지 않는다.
+- 임계값: `COST_GATE_TOKENS` 환경 변수 (기본 `5000000`, `0`이면 비활성). `settings.json`의 `env`에 넣으면 된다.
+- 상태: `${CLAUDE_PLUGIN_DATA:-$TMPDIR}/cost-gate/<session_id>`에 마지막으로 확인한 배수를 저장한다.
+- 한계: 서브에이전트 토큰(별도 기록 파일)은 세지 않는다. 확인 창에서 거절해도 해당 구간은 확인한 것으로 처리돼 다음 배수까지 다시 묻지 않는다. 도구를 쓰지 않는 응답만 이어지면 확인할 기회가 없다.
+- 테스트: `bash hooks/tests/cost-gate.test.sh`
 - 의존: `jq`
 
 ## 라이선스
