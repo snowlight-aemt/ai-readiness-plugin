@@ -1,27 +1,36 @@
 # ai-readiness
 
-저장소가 코딩 에이전트와 일할 준비가 됐는지 채점하는 Claude Code 플러그인.
+저장소가 코딩 에이전트와 일할 준비가 됐는지 채점하고, 에이전트 작업을 설계·검증·감시하는 스킬과 훅을 모은 Claude Code 플러그인.
 
 | 구성 | 내용 |
 |------|------|
 | `skills/ai-readiness-cartography/` | 100점(7개 카테고리) 채점 + 근거 JSON + 한 장짜리 HTML 대시보드. 호출: `/ai-readiness:ai-readiness-cartography` |
 | `skills/harness/` | 문서(PRD·ADR·ARCHITECTURE) 부트스트랩 → step 설계 → `phases/` 생성 → `execute.py`로 step별 헤드리스 실행·자가 교정·커밋. 호출: `/ai-readiness:harness` |
+| `skills/review/` | Harness 문서(CLAUDE.md·ARCHITECTURE.md·ADR.md) 기준으로 변경 사항이 아키텍처·기술 스택·테스트·CRITICAL 규칙·빌드를 지키는지 체크리스트 표로 보고. 호출: `/ai-readiness:review` |
 | `skills/improve-token-efficiency/` | 이 프로젝트의 Claude Code 세션 기록(`~/.claude/projects`)으로 토큰·API 정가 환산 금액·캐시 적중률·어림 점수를 세고 HTML 보고서 생성. 호출: `/ai-readiness:improve-token-efficiency` |
-| `hooks/readiness-report.sh` | `git commit` 직전에 위 스킬을 헤드리스로 실행해 `report/readiness-<날짜>.html`을 만들고 커밋에 포함 |
 | `hooks/tdd-guard.sh` | Edit/Write로 JS/TS 구현 파일을 쓰기 전에 테스트 파일이 있는지 확인하고, 없으면 차단 |
 | `hooks/cost-gate.sh` | 세션 누적 토큰이 임계값(기본 5M)의 배수를 넘을 때마다 도구 실행을 멈추고 계속할지 확인 요청 |
 | `hooks/audit_log.py` | 모든 도구 호출(성공·실패)을 `~/.claude/audit.jsonl`에 JSON 한 줄씩 기록 (민감값 가림) |
 | `hooks/threshold_guard.py` | 분당 도구 호출(루프)·분당 토큰(폭주)이 임계값을 넘으면 작업을 멈추고 audit log에 경보 기록 |
+| `hooks/readiness-report.sh` | **비활성** (v1.3.0에서 `hooks.json` 등록 해제). `git commit` 직전에 cartography 스킬을 헤드리스로 실행해 `report/readiness-<날짜>.html`을 커밋에 포함하던 훅 |
 
 ## 설치
 
 ```
-/plugin marketplace add /Users/snowlight/workspace/sendbox/202612/ai-readiness-plugin
+/plugin marketplace add <이 저장소 경로>
 /plugin install ai-readiness@ai-readiness-local
 ```
 
 설치 후 `/hooks`를 한 번 열거나 세션을 재시작해야 훅이 로드됩니다.
-설치 없이 한 세션만 써 보려면: `claude --plugin-dir /Users/snowlight/workspace/sendbox/202612/ai-readiness-plugin`
+설치 없이 한 세션만 써 보려면: `claude --plugin-dir <이 저장소 경로>`
+
+## 스킬: ai-readiness-cartography
+
+- 저장소는 읽기만 하고 JSON(`score.py --json`)과 HTML(`fill_template.py`) 두 파일만 쓴다. 두 파일에는 저장소 이름·브랜치·파일 경로가 들어가니 공개 전에 확인한다.
+- 스크립트만 쓰기: `python3 -I skills/ai-readiness-cartography/scripts/score.py <저장소> --json score.json` → `fill_template.py score.json -o map.html` → `fill_template.py --check map.html`
+- 루브릭(배점·등급 기준): `skills/ai-readiness-cartography/references/scoring-rubric.md`. 한계와 원본 설치 안내: `skills/ai-readiness-cartography/README.md`
+- 테스트: `python3 -I skills/ai-readiness-cartography/tests/run_tests.py`
+- 의존: Python 3.11+ (표준 라이브러리만). git이 있으면 낡음 판정이 정확하다. 대시보드는 Google Fonts를 부르며 오프라인이면 시스템 글꼴로 보인다.
 
 ## 스킬: harness
 
@@ -32,18 +41,25 @@
 - 테스트: `cd skills/harness/scripts && uvx pytest -q test_execute.py`
 - 의존: `git`, `claude`, Python 3
 
+## 스킬: review
+
+- 프로젝트 루트의 `CLAUDE.md`, `docs/ARCHITECTURE.md`, `docs/ADR.md`를 기준으로 삼는다. harness 스킬의 부트스트랩으로 만든 문서 구성을 전제로 한다.
+- 결과는 5개 항목(아키텍처·기술 스택·테스트·CRITICAL 규칙·빌드)의 ✅/❌ 표와 위반 시 수정 방안. 스크립트 없이 지침(SKILL.md)만으로 동작한다.
+- 일반적인 버그 탐색이나 보안 점검용이 아니다.
+
 ## 스킬: improve-token-efficiency
 
-- 원본: [jha0313/skills_repo](https://github.com/jha0313/skills_repo/tree/main/improve-token-efficiency) (MIT, 커밋 `7047d5e`)를 수정 없이 가져옴
+- 원본: [jha0313/skills_repo](https://github.com/jha0313/skills_repo/tree/main/improve-token-efficiency) (MIT, 커밋 `7047d5e`)를 가져와 스크립트에 주석만 추가함 (동작 변경 없음)
 - 결과는 실행한 폴더의 `./token-report/`(0600 권한, 새로 만들면 `.gitignore` 포함)에 쓴다. 세션 id·프로젝트 이름이 들어 있으니 공유에 주의.
-- 금액은 API 정가 환산 추정이며 구독 청구액이 아니다. 가격표: `references/pricing.json`(90일 지나면 경고)
+- 금액은 API 정가 환산 추정이며 구독 청구액이 아니다. 가격표: `skills/improve-token-efficiency/references/pricing.json`(90일 지나면 경고)
 - 테스트: `python3 -I skills/improve-token-efficiency/tests/run_tests.py`
 - 의존: Python 3.11+ (추가 패키지·네트워크 없음)
 
 ## 훅 동작
 
-### readiness-report
+### readiness-report (비활성)
 
+- 현재 `hooks/hooks.json`에 등록돼 있지 않아 실행되지 않는다. 다시 켜려면 `hooks/hooks.json.20261213`의 `"matcher": "Bash"` 항목을 `hooks/hooks.json`의 `PreToolUse` 배열에 추가한다.
 - 대상: Bash로 실행하는 `git commit`, `git -C <dir> commit` (`git status`, `git commit-tree` 등은 제외)
 - 동기 실행이라 커밋이 스킬 실행 시간(수 분)만큼 지연된다. 같은 날 여러 번 커밋하면 같은 파일을 덮어쓴다.
 - 리포트 생성이 실패해도 커밋은 막지 않고 경고만 표시한다.
