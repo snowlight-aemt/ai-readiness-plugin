@@ -10,6 +10,8 @@
 | `hooks/readiness-report.sh` | `git commit` 직전에 위 스킬을 헤드리스로 실행해 `report/readiness-<날짜>.html`을 만들고 커밋에 포함 |
 | `hooks/tdd-guard.sh` | Edit/Write로 JS/TS 구현 파일을 쓰기 전에 테스트 파일이 있는지 확인하고, 없으면 차단 |
 | `hooks/cost-gate.sh` | 세션 누적 토큰이 임계값(기본 5M)의 배수를 넘을 때마다 도구 실행을 멈추고 계속할지 확인 요청 |
+| `hooks/audit_log.py` | 모든 도구 호출(성공·실패)을 `~/.claude/audit.jsonl`에 JSON 한 줄씩 기록 (민감값 가림) |
+| `hooks/threshold_guard.py` | 분당 도구 호출(루프)·분당 토큰(폭주)이 임계값을 넘으면 작업을 멈추고 audit log에 경보 기록 |
 
 ## 설치
 
@@ -67,6 +69,37 @@
 - 한계: 서브에이전트 토큰(별도 기록 파일)은 세지 않는다. 확인 창에서 거절해도 해당 구간은 확인한 것으로 처리돼 다음 배수까지 다시 묻지 않는다. 도구를 쓰지 않는 응답만 이어지면 확인할 기회가 없다.
 - 테스트: `bash hooks/tests/cost-gate.test.sh`
 - 의존: `jq`
+
+### audit-log
+
+- 대상: 모든 도구 호출 직후 (PostToolUse `*`는 `"ok": true`, PostToolUseFailure `*`는 `"ok": false` + `error`)
+- 기록: `~/.claude/audit.jsonl` (`GUARD_AUDIT_PATH`로 변경). 한 줄 형식:
+  `{"ts", "type": "tool", "session", "cwd", "tool", "tool_use_id", "args", "ok", "error"?}`
+- 가림 처리: `token`·`password`·`api_key`·`authorization` 등의 키 값, 문자열 속 `Bearer …`·`sk-…`·`ghp_…`·`AKIA…`·`XXX_KEY=…`. 500자가 넘는 문자열은 자른다.
+- 기록만 하고 막지 않는다. 기록이 실패해도 세션은 계속된다.
+- 한계: 파일 순환(rotation)이 없어 계속 커진다.
+- 사고 분석 예시:
+  ```bash
+  # 실패한 호출과 경보만 시간순으로
+  jq -c 'select(.ok==false or .type=="alert") | {ts,session,tool,kind,error:(.error|tostring|.[0:120])}' ~/.claude/audit.jsonl | tail -20
+  # 특정 세션에서 같은 호출이 반복됐는지
+  jq -r 'select(.session=="<세션ID>") | "\(.tool) \(.args|tostring|.[0:80])"' ~/.claude/audit.jsonl | sort | uniq -c | sort -rn | head
+  ```
+- 의존: Python 3
+
+### threshold-guard
+
+- 대상: 모든 도구 호출 직후 (PostToolUse·PostToolUseFailure `*`)
+- 최근 60초를 기준으로 판단한다.
+  - 루프: 도구 호출 수 > `GUARD_MAX_CALLS_PER_MIN` (기본 `30`)
+  - 폭주: 새 토큰(`input + cache_write + output`, `cache_read` 제외) > `GUARD_MAX_TOKENS_PER_MIN` (기본 `150000`)
+- 넘으면 `continue: false`로 작업을 멈추고, audit log에 `"type": "alert"` 줄을 남긴다. 같은 종류의 경보는 60초 동안 다시 울리지 않는다.
+- 세션 누적 토큰은 cost-gate가 맡는다.
+- 기본값 근거: 로컬 세션 기록 1,364분 측정치의 p99(분당 새 토큰 13.8만, 분당 호출 15회)보다 약간 높게 잡았다.
+- 상태: `${CLAUDE_PLUGIN_DATA:-$TMPDIR}/threshold-guard/<session_id>.json` (transcript를 읽은 위치를 저장해 새로 추가된 줄만 읽는다)
+- 한계: 서브에이전트 토큰(별도 기록 파일)은 세지 않는다. 현재 도구 호출이 끝난 뒤에 멈춘다.
+- 테스트: `python3 -m unittest discover -s hooks/tests -p 'test_*.py'` (audit-log 포함)
+- 의존: Python 3
 
 ## 라이선스
 
