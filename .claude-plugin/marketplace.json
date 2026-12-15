@@ -3,12 +3,12 @@
   "owner": {
     "name": "snowlight-aemt"
   },
-  "description": "AI-readiness 채점 스킬과 git commit 직전 리포트 생성 훅을 제공하는 로컬 마켓플레이스",
+  "description": "AI-readiness 채점·step 실행·변경 검증·토큰 분석 스킬과 TDD 가드·비용·감사·폭주 감시 훅을 제공하는 로컬 마켓플레이스",
   "plugins": [
     {
       "name": "ai-readiness",
       "source": "./",
-      "description": "AI-readiness 채점 스킬(/ai-readiness-cartography), step 설계·자동 실행 스킬(/harness), 토큰 효율 분석 스킬(/improve-token-efficiency), git commit 직전 리포트 생성 훅, TDD 가드 훅, Cost Gate 훅, Audit Log 훅, Threshold Guard 훅",
+      "description": "AI-readiness 채점 스킬(/ai-readiness-cartography), step 설계·자동 실행 스킬(/harness), 변경 사항 검증 스킬(/review), 토큰 효율 분석 스킬(/improve-token-efficiency), TDD 가드 훅, Cost Gate 훅, Audit Log 훅, Threshold Guard 훅",
       "version": "1.6.0"
     }
   ]
