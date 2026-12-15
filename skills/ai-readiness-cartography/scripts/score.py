@@ -11,6 +11,23 @@
 """
 from __future__ import annotations
 
+# [전체 흐름]  main() → build_report(repo, lang)
+#   1) 탐색(Discovery)
+#        find_core_modules()       : 채점 단위인 "module"(코드가 든 폴더) 목록과 각 module의 context 파일
+#        find_all_context_files()  : 저장소 안의 모든 CLAUDE.md / AGENTS.md / README.md
+#        find_root_context()       : 루트 진입점(CLAUDE.md 또는 AGENTS.md)
+#        find_large_files()        : 300줄 넘는 코드 파일
+#   2) 카테고리별 채점 (합계 100점)
+#        A 탐색과 안내 15 · B context 품질 20 · C 숨은 지식 20 · D 의존성 지도 15
+#        E 검증 관문 15 · F 최신 상태 10 · G 성과 측정 5
+#      각 score_x()는 CategoryScore(점수, 만점, 근거 evidence, 하위 점수, 지적 findings)를 돌려준다.
+#   3) grade_label()        : 총점 → 등급(AI-Native … AI-Hostile)과 색
+#      derive_actions()     : 부족한 항목마다 '할 일'을 만들고 영향 ÷ 시간(priority) 순으로 정렬
+#      generate_insights()  : 총점·약한 카테고리 등 요약 문장
+#   4) serialize()          : Report → JSON dict (--json 파일로 저장, fill_template.py가 읽음)
+#      render_markdown()    : 터미널용 markdown 요약
+#   ※ 저장소는 읽기만 한다. git도 읽기 전용 옵션으로만 부른다.
+#   ※ --lang은 문구(MSG)만 바꾸고 점수에는 영향이 없다.
 import argparse
 import json
 import os
@@ -25,6 +42,10 @@ from typing import Any
 # ----------------------------------------------------------------------------
 # Constants
 # ----------------------------------------------------------------------------
+# IGNORE_DIRS     : 탐색에서 뺄 폴더 (의존성, 빌드 산출물, 캐시, IDE 설정)
+# CODE_EXTS       : '코드 파일'로 셀 확장자 (module 판정·큰 파일·낡음 판정에 사용)
+# CONTEXT_FILES   : context 파일로 인정하는 이름. 이 순서가 우선순위 (한 폴더에 여럿이면 앞의 것)
+# PRIMARY_CONTEXT : 루트 진입점으로 인정하는 이름 (README는 제외)
 IGNORE_DIRS = {
     "node_modules", ".venv", "venv", ".git", ".next", "dist", "build",
     "__pycache__", ".turbo", ".ruff_cache", ".pytest_cache", ".mypy_cache",
@@ -36,6 +57,7 @@ CONTEXT_FILES = ("CLAUDE.md", "AGENTS.md", "README.md")
 PRIMARY_CONTEXT = ("CLAUDE.md", "AGENTS.md")  # anything stronger than README
 
 # Heuristic regex
+# RE_URL: URL을 먼저 지워 'https://x/y.md' 같은 주소가 경로 참조로 잡히지 않게 한다
 RE_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s)>\]\"'`]+")
 # 확장자 순서(tsx가 ts보다 앞)와 끝 경계가 둘 다 있어야 page.tsx를 page.ts로 자르지 않는다.
 # 앞 경계: ~/x, $HOME/x, <dir>/x, my-app/x의 app/x 같은 꼬리를 저장소 경로로 세지 않는다.
@@ -45,6 +67,13 @@ RE_PATH_REF = re.compile(
     r"[A-Za-z0-9_.-]+\.(?:tsx|ts|jsx|json|js|py|md|sql|yaml|yml|toml|html|css|sh|go|rs|java|kt|rb|php))"
     r"(?![A-Za-z0-9_])"
 )
+# RE_BASH_FENCE      : ```bash 같은 셸 코드 블록 → B2 '바로 쓸 명령' 판정
+# RE_NON_OBVIOUS     : Why:/Note:/Gotcha/주의 등 숨은 규칙 표시 → B4, C Q3
+# RE_REL_LINK        : http가 아닌 상대 링크 [..](..) → B5 교차 참조
+# RE_DEPS_HEADING    : 의존성 관련 제목 → C Q4, D
+# RE_PURPOSE_HEADING : 목적/소유 관련 제목 → C Q1
+# RE_PATTERN_HEADING : 수정 방법/워크플로 관련 제목 → C Q2
+# RE_MERMAID         : mermaid 코드 블록 → D
 RE_BASH_FENCE = re.compile(r"```(?:bash|sh|shell|zsh|console)\s*\n([\s\S]*?)```", re.IGNORECASE)
 RE_NON_OBVIOUS = re.compile(r"\b(Why:|Note:|Gotcha|Warning|Don't|Caveat|Important:|반드시|주의)", re.IGNORECASE)
 RE_REL_LINK = re.compile(r"\[[^\]]+\]\((?!https?://)([^)]+)\)")
@@ -57,6 +86,8 @@ RE_MERMAID = re.compile(r"```mermaid", re.IGNORECASE)
 # ----------------------------------------------------------------------------
 # Messages (ko, en) — 점수는 언어와 무관하고 문구만 바뀐다
 # ----------------------------------------------------------------------------
+# MSG: 키 → (한국어, 영어) 문구. 접두어로 용도를 구분한다.
+#   a.~g. : 카테고리별 지적(findings)   i. : 요약(insights)   act.x.t / act.x.i : 할 일 제목 / 기대 효과
 LANGS = ("ko", "en")
 MSG: dict[str, tuple[str, str]] = {
     "a.gap": ("context가 없는 핵심 module {n}개: {items}",
@@ -121,9 +152,11 @@ MSG: dict[str, tuple[str, str]] = {
     "act.g.t": ("evals/ 폴더와 대표 작업 통과율 측정 도입", "Introduce evals/ and measure pass rate on representative tasks"),
     "act.g.i": ("고친 것이 실제로 나아졌는지 잴 수 있다", "lets you measure whether a change helped"),
 }
+# _lang: 현재 문구 언어. build_report()가 시작할 때 전역으로 설정한다.
 _lang = "ko"
 
 
+# 키에 해당하는 문구를 현재 언어로 골라 {자리}를 채운다
 def msg(key: str, **kw: Any) -> str:
     return MSG[key][LANGS.index(_lang)].format(**kw)
 
@@ -131,6 +164,10 @@ def msg(key: str, **kw: Any) -> str:
 # ----------------------------------------------------------------------------
 # Data classes
 # ----------------------------------------------------------------------------
+# Module        : 채점 단위 폴더 하나 (경로, 코드 파일 수, context 유무와 종류)
+# CategoryScore : 카테고리 하나의 채점 결과
+# Action        : 추천 할 일 하나 (priority = impact_score ÷ effort_hours, 클수록 먼저)
+# Report        : 최종 결과 전체
 @dataclass
 class Module:
     path: Path
@@ -187,6 +224,7 @@ def inside_ignored(p: Path, repo: Path) -> bool:
     return any(ignored_dir(d) for d in p.parents if d != repo and d.is_relative_to(repo))
 
 
+# 저장소 전체 파일 목록 (무시 폴더와 숨김 폴더는 들어가지 않음). dirs[:] 수정으로 os.walk의 하위 탐색을 가지치기한다.
 def walk_files(root: Path) -> list[Path]:
     out: list[Path] = []
     for r, dirs, files in os.walk(root):
@@ -198,6 +236,10 @@ def walk_files(root: Path) -> list[Path]:
 
 def find_core_modules(repo: Path) -> list[Module]:
     """Top-level + apps/* + packages/* + services/* + src/(features|modules|domains)/*."""
+    # module 후보를 3단계로 모은다.
+    #   1) 루트 바로 아래 폴더 (무시·숨김 폴더 제외)
+    #   2) 모노레포: apps/ packages/ services/ 가 있으면 그 폴더 대신 그 안의 하위 폴더들을 후보로
+    #   3) 단일 앱 도메인: src/features|modules|domains 안에 코드가 든 하위 폴더가 2개 이상이면 그것들을 후보로 추가
     candidates: list[Path] = []
 
     # top-level dirs
@@ -230,6 +272,8 @@ def find_core_modules(repo: Path) -> list[Module]:
             domain_roots.append(parent)
             candidates.extend(domains)
 
+    # 후보 중 코드 파일이 있는 것만 module로 확정하고 context 파일을 찾는다.
+    # code_file_count(skip=domain_roots): src처럼 도메인을 품은 폴더는 펼친 도메인을 빼고 센다 (이중 집계 방지)
     modules: list[Module] = []
     for d in candidates:
         # src는 펼친 도메인 밖의 코드만 센다. 남는 코드가 없으면 module이 아니다.
@@ -253,6 +297,7 @@ def find_core_modules(repo: Path) -> list[Module]:
     return modules
 
 
+# 폴더 아래 코드 파일 수 (무시·숨김 폴더와 skip 목록 폴더는 내려가지 않음)
 def code_file_count(d: Path, skip: list[Path] | tuple[()] = ()) -> int:
     count = 0
     for r, dirs, files in os.walk(d):
@@ -261,6 +306,7 @@ def code_file_count(d: Path, skip: list[Path] | tuple[()] = ()) -> int:
     return count
 
 
+# 폴더 바로 안의 context 파일 하나를 CONTEXT_FILES 우선순위로 고른다
 def pick_context_file(d: Path) -> tuple[Path | None, str]:
     for name in CONTEXT_FILES:
         p = d / name
@@ -269,6 +315,7 @@ def pick_context_file(d: Path) -> tuple[Path | None, str]:
     return None, ""
 
 
+# 저장소 전체의 context 파일. 심볼릭 링크로 같은 실제 파일을 가리키면 한 번만 넣는다.
 def find_all_context_files(repo: Path) -> list[Path]:
     out: list[Path] = []
     seen: set[Path] = set()  # CLAUDE.md -> AGENTS.md 링크를 두 번 세지 않는다
@@ -282,6 +329,7 @@ def find_all_context_files(repo: Path) -> list[Path]:
     return out
 
 
+# 텍스트에서 URL을 지운 뒤 '폴더/파일.확장자' 꼴의 경로 참조를 모두 찾는다 (중복 제거)
 def find_path_refs(text: str) -> set[str]:
     return set(RE_PATH_REF.findall(RE_URL.sub(" ", text)))
 
@@ -330,6 +378,8 @@ def file_mtime(p: Path) -> float:
 # ----------------------------------------------------------------------------
 # A. Navigation Coverage
 # ----------------------------------------------------------------------------
+# A. 탐색과 안내 (15점)
+#   점수 = context 파일이 있는 module 비율 × 15, 루트 진입점이 없으면 -2
 def score_a(modules: list[Module], root_context: Path | None) -> CategoryScore:
     total = len(modules)
     covered = sum(1 for m in modules if m.has_context)
@@ -365,6 +415,8 @@ def score_a(modules: list[Module], root_context: Path | None) -> CategoryScore:
 # ----------------------------------------------------------------------------
 # B. Context Document Quality
 # ----------------------------------------------------------------------------
+# B. context 문서 품질 (20점) = 하위 항목 5개 × 4점
+#   모든 context 파일에 대해 각 조건을 만족하는 '비율'을 구해 4점 만점으로 환산한다.
 def score_b(context_files: list[Path], repo: Path) -> CategoryScore:
     if not context_files:
         return CategoryScore(name="Context Document Quality", score=0, max=20,
@@ -374,7 +426,8 @@ def score_b(context_files: list[Path], repo: Path) -> CategoryScore:
     n = len(context_files)
     sub: dict[str, int] = {}
 
-    # B1 Conciseness — 25-35 lines target. Score = 4 * fraction within sane band.
+    # B1 Conciseness — 10-80 lines is the sane band (rubric v2.1). Score = 4 * fraction within it.
+    # 루브릭 v2.1 기준 10~80줄이면 적정. 100줄 초과는 따로 지적용으로 모은다.
     line_counts = [count_lines(p) for p in context_files]
     concise = sum(1 for ln in line_counts if 10 <= ln <= 80) / n
     sub["B1_Conciseness"] = round(4 * concise)
@@ -385,6 +438,7 @@ def score_b(context_files: list[Path], repo: Path) -> CategoryScore:
     sub["B2_QuickCommands"] = round(4 * quick)
 
     # B3 Key Files — 3-5 path refs ideal
+    # 파일마다 경로 참조가 3개 이상이면 1, 1~2개면 0.5를 더해 평균
     key_ratio = 0.0
     for p in context_files:
         text = read_text(p)
@@ -404,6 +458,7 @@ def score_b(context_files: list[Path], repo: Path) -> CategoryScore:
     crossref = sum(1 for p in context_files if RE_REL_LINK.search(read_text(p))) / n
     sub["B5_CrossRefs"] = round(4 * crossref)
 
+    # 하위 점수 합 → 0~20으로 자르기 → 하위 점수가 3 미만인 항목마다 지적 추가
     pts = sum(sub.values())
     pts = max(0, min(20, pts))
 
@@ -439,6 +494,9 @@ def score_b(context_files: list[Path], repo: Path) -> CategoryScore:
 # ----------------------------------------------------------------------------
 # C. Tribal Knowledge Externalization (Five-Question Framework)
 # ----------------------------------------------------------------------------
+# C. 숨은 지식 문서화 (20점) = 다섯 질문(Q1~Q5) × 4점
+#   Q1 소유/목적, Q2 수정 패턴, Q3 숨은 규칙, Q4 의존성 : module의 context 파일 내용으로 판정, 통과 module 비율 × 4
+#   Q5 결정 기록 저장소(MEMORY.md, ADR, .claude/memory*) : 저장소 전체에 있으면 4, 없으면 0
 def score_c(modules: list[Module], repo: Path) -> CategoryScore:
     if not modules:
         return CategoryScore(name="Tribal Knowledge Externalization", score=0, max=20)
@@ -514,6 +572,8 @@ def score_c(modules: list[Module], repo: Path) -> CategoryScore:
 # ----------------------------------------------------------------------------
 # D. Cross-Module Dependency & Data Flow Mapping
 # ----------------------------------------------------------------------------
+# D. 모듈 간 의존성 지도 (15점, 가산식)
+#   아키텍처 문서 +6 · mermaid 그림 +3 · 의존성 절(context 절반 이상 +4 / 하나라도 +2) · 모노레포 설정 파일 +2
 def score_d(repo: Path, context_files: list[Path]) -> CategoryScore:
     has_arch = any((repo / p).exists() for p in (
         "ARCHITECTURE.md", "docs/architecture.md", "docs/ARCHITECTURE.md",
@@ -563,12 +623,15 @@ def score_d(repo: Path, context_files: list[Path]) -> CategoryScore:
 # ----------------------------------------------------------------------------
 # E. Verification & Quality Gates
 # ----------------------------------------------------------------------------
+# E. 검증과 품질 관문 (15점) = E1(5) + E2(4) + E3(4) + E4(2)
+#   E1: context 속 경로 참조가 실제로 있는지 (없는 경로 = 에이전트를 헤매게 하는 오답)
 def score_e(repo: Path, context_files: list[Path]) -> CategoryScore:
     sub: dict[str, int] = {}
 
     # E1 Reference accuracy: parse all path-like refs from context, verify existence
     total_refs = 0
     bad_refs: list[tuple[Path, str]] = []
+    # 각 참조를 context 파일 폴더 기준 → 상위 폴더 기준 … 저장소 루트까지 차례로 찾아본다 (ref_exists)
     for p in context_files:
         text = read_text(p)
         for ref in sorted(find_path_refs(text)):
@@ -581,6 +644,7 @@ def score_e(repo: Path, context_files: list[Path]) -> CategoryScore:
         accuracy = (total_refs - len(bad_refs)) / total_refs
         sub["E1_RefAccuracy"] = round(5 * accuracy)
 
+    # E2: 리뷰 장치 — CODEOWNERS +2, PR 템플릿 +2
     # E2 Critic / review infra
     has_codeowners = any((repo / p).exists() for p in (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"))
     has_pr_template = any((repo / p).exists() for p in (
@@ -593,6 +657,7 @@ def score_e(repo: Path, context_files: list[Path]) -> CategoryScore:
         e2 += 2
     sub["E2_CriticReview"] = e2
 
+    # E3: 검증 명령의 근거 — 빌드 설정 파일(package.json/pyproject/Makefile) +2, husky +1, CI 워크플로 +1
     # E3 Task validation commands actually exist
     have_pkg_json = (repo / "package.json").exists()
     have_pyproject = (repo / "pyproject.toml").exists() or (repo / "apps/api/pyproject.toml").exists() or any(
@@ -609,6 +674,7 @@ def score_e(repo: Path, context_files: list[Path]) -> CategoryScore:
         e3 += 1
     sub["E3_TaskValidation"] = min(4, e3)
 
+    # E4: 에이전트·프롬프트 평가 폴더가 있으면 +2
     # E4 Prompt / agent eval tests
     has_evals = any((repo / p).exists() for p in ("evals", "benchmarks", "agent-evals", "prompts/test", "tests/agent"))
     sub["E4_PromptTests"] = 2 if has_evals else 0
@@ -647,6 +713,8 @@ def score_e(repo: Path, context_files: list[Path]) -> CategoryScore:
 # ----------------------------------------------------------------------------
 # F. Freshness & Self-Maintenance
 # ----------------------------------------------------------------------------
+# F. 최신 상태 유지 (10점)에서 쓰는 git 도우미
+#   --no-optional-locks, core.fsmonitor=false 등: 대상 저장소의 설정이 외부 프로그램을 실행하거나 잠금을 만들지 않게 한다
 def git(repo: Path, *args: str) -> str:
     """읽기 전용 git. 대상 저장소 설정이 다른 프로그램을 부르지 않게 끈다. 실패하면 빈 문자열."""
     try:
@@ -660,6 +728,7 @@ def git(repo: Path, *args: str) -> str:
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+# pathspec에 해당하는 파일의 마지막 커밋 시각(epoch). 커밋이 없으면 0
 def commit_time(repo: Path, *pathspecs: str) -> float:
     out = git(repo, "log", "-1", "--format=%ct", "--", *pathspecs)
     return float(out) if out.isdigit() else 0.0
@@ -667,6 +736,10 @@ def commit_time(repo: Path, *pathspecs: str) -> float:
 
 def module_times(m: Module, repo: Path) -> tuple[float, float, bool]:
     """(context 시각, 코드 시각, git 기준인가). 둘 다 커밋돼 있을 때만 커밋 시각을 쓴다."""
+    # module 하나의 (context 시각, 코드 시각, git 기준 여부)
+    #   1) context 파일의 마지막 커밋 시각 → 있으면 module 코드 파일들의 마지막 커밋 시각
+    #   2) 둘 다 있으면 git 기준, 하나라도 없으면 파일 수정 시각(mtime)으로 대체
+    #   rel의 glob 특수문자([ ] * ? \)는 이스케이프해서 pathspec이 폴더 이름 그대로 매칭되게 한다.
     target = m.context_file.resolve()  # 링크(CLAUDE.md -> AGENTS.md)면 실제 파일의 커밋을 본다
     ctx = (target if target.is_relative_to(repo) else m.context_file).relative_to(repo).as_posix()
     rel = re.sub(r"([\[\]*?\\])", r"\\\1", m.rel)
@@ -677,6 +750,7 @@ def module_times(m: Module, repo: Path) -> tuple[float, float, bool]:
     return file_mtime(m.context_file), latest_code_mtime(m.path), False
 
 
+# 폴더 아래 코드 파일 중 가장 최근 mtime
 def latest_code_mtime(d: Path) -> float:
     latest = 0.0
     for r, dirs, files in os.walk(d):
@@ -687,6 +761,10 @@ def latest_code_mtime(d: Path) -> float:
     return latest
 
 
+# F. 최신 상태 유지 (10점)
+#   낡음(drift): context가 코드보다 30일 넘게 오래된 module 비율 → (1 - 비율) × 6점
+#     얕은 clone(shallow)이면 이력이 잘려 판정 불가 → 중간 점수 3점
+#   CI 워크플로에 context/docs 검사로 보이는 낱말 +2, husky pre-commit/pre-push 파일 +2
 def score_f(modules: list[Module], repo: Path) -> CategoryScore:
     # Drift: how many modules' context is older than their newest code file
     drifted = 0
@@ -705,6 +783,7 @@ def score_f(modules: list[Module], repo: Path) -> CategoryScore:
         if ctx_time + 30 * 86400 < code_time:
             drifted += 1
     drift_ratio = (drifted / measurable) if measurable else 0.0
+    # 판정 근거 표시: shallow / none(잴 수 있는 module 없음) / git / mtime / git+mtime
     if shallow:
         basis = "shallow"
     elif not measurable:
@@ -763,6 +842,8 @@ def score_f(modules: list[Module], repo: Path) -> CategoryScore:
 # ----------------------------------------------------------------------------
 # G. Agent Performance Outcomes
 # ----------------------------------------------------------------------------
+# G. 에이전트 성과 측정 (5점)
+#   평가 폴더 +3 · 결과 파일(agent-results.json, .skill-eval.json) +1 · 루트 문서에 텔레메트리 언급 +1
 def score_g(repo: Path) -> CategoryScore:
     eval_dirs = [p for p in ("evals", "benchmarks", "agent-evals", "agent-metrics") if (repo / p).exists()]
     metric_files = list(repo.glob("**/agent-results.json")) + list(repo.glob("**/.skill-eval.json"))
@@ -805,6 +886,7 @@ def score_g(repo: Path) -> CategoryScore:
 # ----------------------------------------------------------------------------
 # Bonus / extras: large files, naming hints
 # ----------------------------------------------------------------------------
+# CODE_EXTS 코드 파일 중 threshold줄을 넘는 것을 줄 수 큰 순으로
 def find_large_files(repo: Path, threshold: int = 300) -> list[tuple[Path, int]]:
     out: list[tuple[Path, int]] = []
     for p in walk_files(repo):
@@ -820,6 +902,7 @@ def find_large_files(repo: Path, threshold: int = 300) -> list[tuple[Path, int]]
 # ----------------------------------------------------------------------------
 # Grade & ROI
 # ----------------------------------------------------------------------------
+# 총점 → (등급, 색): 90+ AI-Native · 75+ AI-Ready · 60+ AI-Assisted · 40+ AI-Fragile · 그 밖 AI-Hostile
 def grade_label(total: int) -> tuple[str, str]:
     if total >= 90:
         return "AI-Native", "green"
@@ -832,12 +915,16 @@ def grade_label(total: int) -> tuple[str, str]:
     return "AI-Hostile", "red"
 
 
+# 예상 시간 → 규모 라벨: 1시간 이하 S, 4시간 이하 M, 그 위 L
 def effort_label(hours: float) -> str:
     return "S" if hours <= 1 else "M" if hours <= 4 else "L"
 
 
 def derive_actions(report_partial: dict[str, CategoryScore], modules: list[Module],
                     large_files: list[tuple[Path, int]], repo: Path) -> list[Action]:
+    # 카테고리 결과의 evidence를 보고 '할 일'을 만든다.
+    # 각 할 일: 예상 시간(effort_hours)과 영향 점수(impact_score, 1~10)를 고정 규칙으로 정하고
+    # priority = 영향 ÷ 시간. 마지막에 priority 큰 순으로 정렬한다.
     actions: list[Action] = []
     A, B, C, D, E, F, G = (report_partial[k] for k in "ABCDEFG")
 
@@ -897,7 +984,7 @@ def derive_actions(report_partial: dict[str, CategoryScore], modules: list[Modul
             priority=10 / 0.5,
         ))
 
-    # E — no path validation in CI
+    # F — no path validation in CI or hooks
     if not F.evidence.get("ctx_validation_workflow") and not F.evidence.get("hook_validates_paths"):
         actions.append(Action(
             title=msg("act.f.t"),
@@ -941,6 +1028,7 @@ def derive_actions(report_partial: dict[str, CategoryScore], modules: list[Modul
 # Generate insights
 # ----------------------------------------------------------------------------
 def generate_insights(cats: dict[str, CategoryScore], total: int) -> list[str]:
+    # 요약 문장: 총점·등급 → 비율이 가장 낮은 카테고리 2개 → 없는 경로 후보 → 낡은 context 비율(30% 초과일 때만)
     out: list[str] = []
     grade, _ = grade_label(total)
     out.append(msg("i.total", total=total, grade=grade))
@@ -972,6 +1060,7 @@ def git_branch(repo: Path) -> str:
 
 
 def build_report(repo: Path, lang: str = "ko") -> Report:
+    # 문구 언어를 전역으로 설정한 뒤, 탐색 → 채점 → 할 일·요약 생성 순서로 진행 (파일 상단 [전체 흐름] 참고)
     global _lang
     _lang = lang
     repo = repo.resolve()
@@ -989,11 +1078,14 @@ def build_report(repo: Path, lang: str = "ko") -> Report:
         "F": score_f(modules, repo),
         "G": score_g(repo),
     }
+    # 총점은 카테고리 점수의 단순 합 (각 카테고리는 이미 만점으로 잘려 있음)
     total = sum(c.score for c in cats.values())
     grade, color = grade_label(total)
     actions = derive_actions(cats, modules, large_files, repo)
     insights = generate_insights(cats, total)
 
+    # meta   : 저장소 이름, 채점일(UTC), 브랜치, 루브릭 버전, 언어, 개수 통계
+    # extras : 대시보드 구조 지도용 module 목록과 큰 파일 상위 30개
     return Report(
         meta={
             "repo": repo.name,
@@ -1025,6 +1117,7 @@ def build_report(repo: Path, lang: str = "ko") -> Report:
     )
 
 
+# dataclass를 JSON으로 바꿀 수 있는 dict로 변환 (fill_template.py가 읽는 형식)
 def serialize(report: Report) -> dict[str, Any]:
     cats = {k: asdict(c) for k, c in report.categories.items()}
     return {
@@ -1039,6 +1132,7 @@ def serialize(report: Report) -> dict[str, Any]:
     }
 
 
+# 터미널 출력용 markdown: 점수표 → 요약 → 카테고리별 지적 → 할 일 상위 8개 → 큰 파일 상위 10개
 def render_markdown(report: Report) -> str:
     lines = []
     lines.append(f"# AI-Readiness Audit · {report.meta['repo']}")
@@ -1096,6 +1190,7 @@ def main() -> int:
     p.add_argument("--quiet", action="store_true", help="suppress stdout output")
     args = p.parse_args()
 
+    # [1] 대상 폴더 확인 → [2] 채점 → [3] --json이면 파일 저장 → [4] --quiet가 아니면 markdown 출력
     repo = Path(args.repo).resolve()
     if not repo.is_dir():
         print(f"error: not a directory: {repo}", file=sys.stderr)
