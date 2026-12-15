@@ -6,6 +6,25 @@ Usage (프로젝트 루트에서 실행):
     python3 <harness 스킬 디렉토리>/scripts/execute.py <phase-dir> [--push]
 """
 
+# [전체 흐름]  python3 execute.py <phase-dir> [--push]
+#   main() → StepExecutor(phase_dir).run()
+#     1) _print_header()       : 실행 정보 출력
+#     2) _check_blockers()     : 직전에 error/blocked로 멈춘 step이 있으면 즉시 종료 (사람이 고친 뒤 재실행)
+#     3) _checkout_branch()    : feat-<phase> 브랜치로 이동 (없으면 생성)
+#     4) _load_guardrails()    : CLAUDE.md + docs/*.md 를 읽어 모든 프롬프트 앞에 붙일 규칙 텍스트 생성
+#     5) _ensure_created_at()  : phase index.json에 created_at 기록 (최초 1회)
+#     6) _execute_all_steps()  : status가 pending인 step을 하나씩 꺼내 _execute_single_step() 반복
+#          └ 각 step: 프롬프트 조립 → 헤드리스 claude 실행 → claude가 갱신한 index.json의 status 확인
+#               completed → 커밋 후 다음 step
+#               blocked   → 종료 코드 2 (사용자 개입 필요)
+#               그 외      → 에러 메시지를 다음 프롬프트에 넣어 재시도 (최대 MAX_RETRIES회), 끝내 실패하면 종료 코드 1
+#     7) _finalize()           : phase 완료 시각 기록, 마무리 커밋, (--push면) 원격으로 push
+#
+# 상태 저장소 (모두 JSON 파일, claude와 이 스크립트가 함께 읽고 씀)
+#   phases/index.json              : 전체 phase 목록과 상태 (있을 때만 갱신)
+#   phases/<phase>/index.json      : 이 phase의 step 목록과 각 step의 status/summary/에러
+#   phases/<phase>/step<N>.md      : step별 작업 지시서 (프롬프트 본문)
+#   phases/<phase>/step<N>-output.json : claude 실행 결과(stdout/stderr/종료 코드) 기록
 import argparse
 import contextlib
 import json
@@ -23,6 +42,8 @@ from typing import Optional
 ROOT = Path.cwd()
 
 
+# stderr에 회전 아이콘과 경과 초를 표시하는 컨텍스트 매니저.
+# 별도 데몬 스레드가 0.12초마다 같은 줄을 \r로 덮어쓰고, with 블록이 끝나면 멈춘 뒤 줄을 지운다.
 @contextlib.contextmanager
 def progress_indicator(label: str):
     """터미널 진행 표시기. with 문으로 사용하며 .elapsed 로 경과 시간을 읽는다."""
@@ -32,11 +53,13 @@ def progress_indicator(label: str):
 
     def _animate():
         idx = 0
+        # stop.wait(0.12): 0.12초 대기. 그 사이 stop이 set되면 True가 되어 루프 종료
         while not stop.wait(0.12):
             sec = int(time.monotonic() - t0)
             sys.stderr.write(f"\r{frames[idx % len(frames)]} {label} [{sec}s]")
             sys.stderr.flush()
             idx += 1
+        # 표시하던 줄을 공백으로 덮어 지운다
         sys.stderr.write("\r" + " " * (len(label) + 20) + "\r")
         sys.stderr.flush()
 
@@ -54,6 +77,10 @@ def progress_indicator(label: str):
 class StepExecutor:
     """Phase 디렉토리 안의 step들을 순차 실행하는 하네스."""
 
+    # MAX_RETRIES : step 하나당 claude 실행 최대 횟수
+    # FEAT_MSG    : step 코드 변경 커밋 메시지 형식
+    # CHORE_MSG   : step 산출물(output.json, index.json) 커밋 메시지 형식
+    # TZ          : 타임스탬프 기준 시간대 (KST, UTC+9)
     MAX_RETRIES = 3
     FEAT_MSG = "feat({phase}): step {num} — {name}"
     CHORE_MSG = "chore({phase}): step {num} output"
@@ -67,6 +94,7 @@ class StepExecutor:
         self._top_index_file = self._phases_dir / "index.json"
         self._auto_push = auto_push
 
+        # phase 폴더와 그 안의 index.json이 없으면 실행할 수 없으므로 종료
         if not self._phase_dir.is_dir():
             print(f"ERROR: {self._phase_dir} not found")
             sys.exit(1)
@@ -76,11 +104,13 @@ class StepExecutor:
             print(f"ERROR: {self._index_file} not found")
             sys.exit(1)
 
+        # index.json에서 프로젝트명·phase명·step 개수를 읽어 둔다
         idx = self._read_json(self._index_file)
         self._project = idx.get("project", "project")
         self._phase_name = idx.get("phase", phase_dir_name)
         self._total = len(idx["steps"])
 
+    # 실행 순서 (파일 상단 [전체 흐름] 참고)
     def run(self):
         self._print_header()
         self._check_blockers()
@@ -112,17 +142,21 @@ class StepExecutor:
         return subprocess.run(cmd, cwd=self._root, capture_output=True, text=True)
 
     def _checkout_branch(self):
+        # 브랜치 이름 규칙: feat-<phase 이름>
         branch = f"feat-{self._phase_name}"
 
+        # 현재 브랜치 확인. 실패하면 git 저장소가 아니므로 종료
         r = self._run_git("rev-parse", "--abbrev-ref", "HEAD")
         if r.returncode != 0:
             print(f"  ERROR: git을 사용할 수 없거나 git repo가 아닙니다.")
             print(f"  {r.stderr.strip()}")
             sys.exit(1)
 
+        # 이미 해당 브랜치면 그대로 진행
         if r.stdout.strip() == branch:
             return
 
+        # 브랜치가 있으면 checkout, 없으면 checkout -b 로 새로 만든다
         r = self._run_git("rev-parse", "--verify", branch)
         r = self._run_git("checkout", branch) if r.returncode == 0 else self._run_git("checkout", "-b", branch)
 
@@ -134,6 +168,10 @@ class StepExecutor:
 
         print(f"  Branch: {branch}")
 
+    # step 하나가 끝난 뒤 커밋을 두 번으로 나눈다.
+    #   1) feat 커밋 : claude가 만든 코드 변경만 (output.json, index.json은 스테이징에서 뺌)
+    #   2) chore 커밋: 남은 하우스키핑 파일(output.json, index.json 등)
+    # → 코드 변경 이력과 진행 상태 기록이 섞이지 않는다.
     def _commit_step(self, step_num: int, step_name: str):
         output_rel = f"phases/{self._phase_dir_name}/step{step_num}-output.json"
         index_rel = f"phases/{self._phase_dir_name}/index.json"
@@ -142,6 +180,7 @@ class StepExecutor:
         self._run_git("reset", "HEAD", "--", output_rel)
         self._run_git("reset", "HEAD", "--", index_rel)
 
+        # 스테이징된 변경이 있을 때만 커밋 (diff --cached --quiet: 변경이 있으면 종료 코드 1)
         if self._run_git("diff", "--cached", "--quiet").returncode != 0:
             msg = self.FEAT_MSG.format(phase=self._phase_name, num=step_num, name=step_name)
             r = self._run_git("commit", "-m", msg)
@@ -159,6 +198,8 @@ class StepExecutor:
 
     # --- top-level index ---
 
+    # phases/index.json(전체 phase 목록)에서 이 phase의 status와 시각 필드를 갱신한다.
+    # 파일이 없으면 아무것도 하지 않는다.
     def _update_top_index(self, status: str):
         if not self._top_index_file.exists():
             return
@@ -167,6 +208,7 @@ class StepExecutor:
         for phase in top.get("phases", []):
             if phase.get("dir") == self._phase_dir_name:
                 phase["status"] = status
+                # status별 시각 필드 이름 (completed → completed_at 등). 해당 없는 status면 시각은 기록하지 않음
                 ts_key = {"completed": "completed_at", "error": "failed_at", "blocked": "blocked_at"}.get(status)
                 if ts_key:
                     phase[ts_key] = ts
@@ -175,6 +217,8 @@ class StepExecutor:
 
     # --- guardrails & context ---
 
+    # 모든 step 프롬프트 앞에 붙일 '가드레일' 텍스트.
+    # 프로젝트 루트의 CLAUDE.md와 docs/*.md(이름순)를 섹션으로 이어 붙인다.
     def _load_guardrails(self) -> str:
         sections = []
         claude_md = ROOT / "CLAUDE.md"
@@ -187,6 +231,8 @@ class StepExecutor:
         return "\n\n---\n\n".join(sections) if sections else ""
 
     @staticmethod
+    # 지금까지 completed된 step의 summary를 모아 '이전 Step 산출물' 섹션을 만든다.
+    # → 각 step은 새 claude 세션에서 실행되므로, 앞 step의 결과를 이 요약으로 전달한다.
     def _build_step_context(index: dict) -> str:
         lines = [
             f"- Step {s['step']} ({s['name']}): {s['summary']}"
@@ -197,6 +243,10 @@ class StepExecutor:
             return ""
         return "## 이전 Step 산출물\n\n" + "\n".join(lines) + "\n\n"
 
+    # step 프롬프트의 앞부분(preamble) 조립 순서:
+    #   역할 소개 → 가드레일(CLAUDE.md, docs) → 이전 step 요약 → (재시도면) 직전 에러 → 작업 규칙
+    # 작업 규칙 5번이 핵심: claude가 직접 index.json의 status를 completed/error/blocked로 바꾸도록 지시한다.
+    # 이 스크립트는 그 결과를 읽어 다음 행동을 결정한다.
     def _build_preamble(self, guardrails: str, step_context: str,
                         prev_error: Optional[str] = None) -> str:
         commit_example = self.FEAT_MSG.format(
@@ -227,6 +277,12 @@ class StepExecutor:
 
     # --- Claude 호출 ---
 
+    # step<N>.md를 preamble 뒤에 붙여 헤드리스 claude를 실행한다.
+    #   -p                             : 비대화형 1회 실행
+    #   --dangerously-skip-permissions : 권한 확인 없이 실행
+    #   --output-format json           : 결과를 JSON으로 받음
+    #   timeout=1800                   : 30분 초과 시 TimeoutExpired 예외
+    # 실행 결과는 step<N>-output.json에 저장한다. (성공 여부 판단은 반환값이 아니라 index.json으로 한다)
     def _invoke_claude(self, step: dict, preamble: str) -> dict:
         step_num, step_name = step["step"], step["name"]
         step_file = self._phase_dir / f"step{step_num}.md"
@@ -267,6 +323,10 @@ class StepExecutor:
             print(f"  Auto-push: enabled")
         print(f"{'='*60}")
 
+    # 뒤에서부터 step을 훑어 '마지막으로 진행된 step'의 상태를 확인한다.
+    #   error   → 종료 코드 1, blocked → 종료 코드 2 (사람이 원인을 해결하고 status를 pending으로 되돌려야 재실행 가능)
+    #   pending → 계속 앞쪽 step을 확인
+    #   그 밖의 상태(completed 등)를 만나면 검사 종료
     def _check_blockers(self):
         index = self._read_json(self._index_file)
         for s in reversed(index["steps"]):
@@ -293,10 +353,12 @@ class StepExecutor:
 
     def _execute_single_step(self, step: dict, guardrails: str) -> bool:
         """단일 step 실행 (재시도 포함). 완료되면 True, 실패/차단이면 False."""
+        # done: 진행 표시용 완료 step 수
         step_num, step_name = step["step"], step["name"]
         done = sum(1 for s in self._read_json(self._index_file)["steps"] if s["status"] == "completed")
         prev_error = None
 
+        # 시도마다 index.json을 다시 읽어 최신 상태로 프롬프트를 만든다
         for attempt in range(1, self.MAX_RETRIES + 1):
             index = self._read_json(self._index_file)
             step_context = self._build_step_context(index)
@@ -306,14 +368,17 @@ class StepExecutor:
             if attempt > 1:
                 tag += f" [retry {attempt}/{self.MAX_RETRIES}]"
 
+            # claude 실행 (실행 중에는 진행 표시기가 돈다)
             with progress_indicator(tag) as pi:
                 self._invoke_claude(step, preamble)
             elapsed = int(pi.elapsed)  # elapsed는 with 종료(finally) 시점에 채워진다
 
+            # claude가 갱신했을 index.json을 다시 읽어 이번 step의 status를 확인한다
             index = self._read_json(self._index_file)
             status = next((s.get("status", "pending") for s in index["steps"] if s["step"] == step_num), "pending")
             ts = self._stamp()
 
+            # 결과 1) completed: 완료 시각 기록 → 커밋 → True 반환
             if status == "completed":
                 for s in index["steps"]:
                     if s["step"] == step_num:
@@ -323,6 +388,7 @@ class StepExecutor:
                 print(f"  ✓ Step {step_num}: {step_name} [{elapsed}s]")
                 return True
 
+            # 결과 2) blocked: 차단 시각 기록 → 전체 index도 blocked로 → 종료 코드 2
             if status == "blocked":
                 for s in index["steps"]:
                     if s["step"] == step_num:
@@ -334,11 +400,13 @@ class StepExecutor:
                 self._update_top_index("blocked")
                 sys.exit(2)
 
+            # 결과 3) 그 외(error 또는 status 미갱신): 에러 메시지를 꺼낸다
             err_msg = next(
                 (s.get("error_message", "Step did not update status") for s in index["steps"] if s["step"] == step_num),
                 "Step did not update status",
             )
 
+            # 아직 재시도 기회가 남음: status를 pending으로 되돌리고, 에러를 다음 프롬프트에 넣어 다시 시도
             if attempt < self.MAX_RETRIES:
                 for s in index["steps"]:
                     if s["step"] == step_num:
@@ -347,6 +415,7 @@ class StepExecutor:
                 self._write_json(self._index_file, index)
                 prev_error = err_msg
                 print(f"  ↻ Step {step_num}: retry {attempt}/{self.MAX_RETRIES} — {err_msg}")
+            # 마지막 시도도 실패: status=error로 확정 → 커밋 → 전체 index도 error로 → 종료 코드 1
             else:
                 for s in index["steps"]:
                     if s["step"] == step_num:
@@ -362,6 +431,8 @@ class StepExecutor:
 
         return False  # unreachable
 
+    # pending step이 없을 때까지 반복한다.
+    # 매번 index.json을 다시 읽으므로 claude가 status를 바꾼 결과가 바로 반영된다.
     def _execute_all_steps(self, guardrails: str):
         while True:
             index = self._read_json(self._index_file)
@@ -371,6 +442,7 @@ class StepExecutor:
                 return
 
             step_num = pending["step"]
+            # 처음 시작하는 step이면 started_at 기록
             for s in index["steps"]:
                 if s["step"] == step_num and "started_at" not in s:
                     s["started_at"] = self._stamp()
@@ -379,6 +451,7 @@ class StepExecutor:
 
             self._execute_single_step(pending, guardrails)
 
+    # phase 완료 처리: 완료 시각 기록 → 전체 index 갱신 → 남은 변경 커밋 → (--push) push
     def _finalize(self):
         index = self._read_json(self._index_file)
         index["completed_at"] = self._stamp()
