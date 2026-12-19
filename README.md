@@ -49,7 +49,7 @@ codex plugin add ai-readiness@ai-readiness-local
 | cost-gate | `ask`로 확인 창 | Codex는 `ask`를 지원하지 않아(실패로 처리되고 도구가 그대로 실행됨) 구간마다 **한 번 `deny`**. 같은 작업을 다시 시도하면 통과. Codex는 사용량(`token_count`)을 도구 호출이 끝난 뒤 기록하므로 한 호출 늦게 반영된다(세션 첫 도구 호출은 항상 통과) |
 | audit-log | 실패 호출은 `PostToolUseFailure`로 `ok: false` | 실패 이벤트가 없어 성공·실패를 구분하지 못한다(`ok`는 `tool_response`로만 판정). 기본 경로 `~/.codex/audit.jsonl` |
 | threshold-guard | 새 토큰 = `input + cache_write + output` | rollout의 `token_count.last_token_usage`로 `input - cached_input + output` |
-| harness | `claude -p` | `HARNESS_AGENT=codex`이면 `codex exec`. 루트 규칙 파일로 `AGENTS.md`도 읽는다 |
+| harness | 호스트와 무관하게 `--agent claude`(기본, `claude -p`) | `--agent codex`이면 `codex exec`. 루트 규칙 파일로 `AGENTS.md`도 읽는다 |
 | improve-token-efficiency | 지원 | **미지원** (Codex 세션 기록 파서는 후속 작업) |
 
 ## 스킬: ai-readiness-cartography
@@ -63,8 +63,8 @@ codex plugin add ai-readiness@ai-readiness-local
 ## 스킬: harness
 
 - `execute.py`는 **실행한 폴더를 프로젝트 루트로** 쓴다. 프로젝트 루트(`phases/`가 있는 폴더)에서 실행한다:
-  `python3 <harness 스킬 디렉토리>/scripts/execute.py <task-name>`
-- step마다 `claude -p --dangerously-skip-permissions`(`HARNESS_AGENT=codex`면 `codex exec --dangerously-bypass-approvals-and-sandbox --json`)를 실행하고, 브랜치 `feat-<task-name>`에 step별로 커밋한다.
+  `python3 <harness 스킬 디렉토리>/scripts/execute.py <task-name> [--agent claude|codex]`
+- step마다 `claude -p --dangerously-skip-permissions`(`--agent codex`면 `codex exec --dangerously-bypass-approvals-and-sandbox --json`)를 실행하고, 브랜치 `feat-<task-name>`에 step별로 커밋한다.
 - 가드레일로 루트의 `CLAUDE.md`·`AGENTS.md`(심링크면 한 번)와 `docs/*.md`를 매 step 프롬프트에 넣는다.
 - git 저장소에 커밋이 하나 이상 있어야 한다 (SKILL.md 0단계 5번이 준비한다).
 - 테스트: `cd skills/harness/scripts && uvx pytest -q test_execute.py`

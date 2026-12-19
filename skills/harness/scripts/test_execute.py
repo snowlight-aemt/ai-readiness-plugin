@@ -481,7 +481,7 @@ class TestInvokeClaude:
             executor._invoke_agent(step, "preamble")
         assert exc_info.value.code == 1
 
-    def test_invokes_codex_when_harness_agent_is_codex(self, executor):
+    def test_invokes_codex_when_agent_is_codex(self, executor):
         mock_result = MagicMock(returncode=0, stdout='{"type":"turn.completed"}', stderr="")
         executor._agent = "codex"
         with patch("subprocess.run", return_value=mock_result) as mock_run:
@@ -512,25 +512,34 @@ class TestInvokeClaude:
 
 
 # ---------------------------------------------------------------------------
-# HARNESS_AGENT 선택
+# --agent 옵션 선택
 # ---------------------------------------------------------------------------
 
 class TestAgentSelection:
-    def test_default_is_claude(self, tmp_project, phase_dir, monkeypatch):
-        monkeypatch.delenv("HARNESS_AGENT", raising=False)
+    def test_default_is_claude(self, tmp_project, phase_dir):
         with patch.object(ex, "ROOT", tmp_project):
             assert ex.StepExecutor("0-mvp")._agent == "claude"
 
-    def test_env_selects_codex(self, tmp_project, phase_dir, monkeypatch):
+    @pytest.mark.parametrize("argv,expected", [([], "claude"), (["--agent", "claude"], "claude"),
+                                               (["--agent", "codex"], "codex")])
+    def test_cli_option_selects_agent(self, tmp_project, phase_dir, argv, expected):
+        with patch("sys.argv", ["execute.py", "0-mvp", *argv]), \
+             patch.object(ex, "ROOT", tmp_project), \
+             patch.object(ex.StepExecutor, "run", autospec=True) as mock_run:
+            ex.main()
+        assert mock_run.call_args[0][0]._agent == expected
+
+    def test_env_var_is_ignored(self, tmp_project, phase_dir, monkeypatch):
+        """호출한 쪽(환경)이 아니라 옵션으로만 정한다."""
         monkeypatch.setenv("HARNESS_AGENT", "codex")
         with patch.object(ex, "ROOT", tmp_project):
-            assert ex.StepExecutor("0-mvp")._agent == "codex"
+            assert ex.StepExecutor("0-mvp")._agent == "claude"
 
-    def test_unknown_agent_exits(self, tmp_project, phase_dir, monkeypatch):
-        monkeypatch.setenv("HARNESS_AGENT", "gpt")
-        with patch.object(ex, "ROOT", tmp_project), pytest.raises(SystemExit) as e:
-            ex.StepExecutor("0-mvp")
-        assert e.value.code == 1
+    def test_unknown_agent_exits(self, tmp_project, phase_dir):
+        with patch("sys.argv", ["execute.py", "0-mvp", "--agent", "gpt"]), \
+             patch.object(ex, "ROOT", tmp_project), pytest.raises(SystemExit) as e:
+            ex.main()
+        assert e.value.code == 2  # argparse choices 위반
 
 
 # ---------------------------------------------------------------------------

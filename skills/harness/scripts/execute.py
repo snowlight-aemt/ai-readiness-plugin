@@ -3,11 +3,11 @@
 Harness Step Executor — phase 내 step을 순차 실행하고 자가 교정한다.
 
 Usage (프로젝트 루트에서 실행):
-    python3 <harness 스킬 디렉토리>/scripts/execute.py <phase-dir> [--push]
-    HARNESS_AGENT=codex python3 ... : step을 Codex(codex exec)로 실행 (기본: claude)
+    python3 <harness 스킬 디렉토리>/scripts/execute.py <phase-dir> [--push] [--agent claude|codex]
+    --agent codex : step을 Codex(codex exec)로 실행 (기본: claude)
 """
 
-# [전체 흐름]  python3 execute.py <phase-dir> [--push]
+# [전체 흐름]  python3 execute.py <phase-dir> [--push] [--agent claude|codex]
 #   main() → StepExecutor(phase_dir).run()
 #     1) _print_header()       : 실행 정보 출력
 #     2) _check_blockers()     : 직전에 error/blocked로 멈춘 step이 있으면 즉시 종료 (사람이 고친 뒤 재실행)
@@ -29,7 +29,6 @@ Usage (프로젝트 루트에서 실행):
 import argparse
 import contextlib
 import json
-import os
 import subprocess
 import sys
 import threading
@@ -42,7 +41,7 @@ from typing import Optional
 # 프로젝트 루트 = 실행한 폴더. 플러그인으로 설치되면 스크립트 위치(플러그인 캐시)와 프로젝트가 무관하다.
 ROOT = Path.cwd()
 
-# step을 실행할 헤드리스 에이전트 (HARNESS_AGENT로 선택)
+# step을 실행할 헤드리스 에이전트 (--agent 옵션으로 선택)
 #   claude : -p 비대화형 1회 실행, 권한 확인 생략, 결과를 JSON으로
 #   codex  : exec 비대화형 1회 실행, 승인·샌드박스 생략(claude의 --dangerously-skip-permissions에 해당),
 #            결과를 JSONL 이벤트로, -C로 작업 루트 지정
@@ -99,19 +98,15 @@ class StepExecutor:
     CHORE_MSG = "chore({phase}): step {num} output"
     TZ = timezone(timedelta(hours=9))
 
-    def __init__(self, phase_dir_name: str, *, auto_push: bool = False):
+    def __init__(self, phase_dir_name: str, *, auto_push: bool = False, agent: str = "claude"):
         self._root = str(ROOT)
         self._phases_dir = ROOT / "phases"
         self._phase_dir = self._phases_dir / phase_dir_name
         self._phase_dir_name = phase_dir_name
         self._top_index_file = self._phases_dir / "index.json"
         self._auto_push = auto_push
-
-        # 실행 에이전트. 모르는 값이면 step을 돌리기 전에 종료한다.
-        self._agent = os.environ.get("HARNESS_AGENT") or "claude"
-        if self._agent not in AGENT_COMMANDS:
-            print(f"ERROR: HARNESS_AGENT={self._agent!r} — {' / '.join(AGENT_COMMANDS)} 중 하나여야 합니다")
-            sys.exit(1)
+        # 실행 에이전트 (AGENT_COMMANDS의 키). 값 검증은 main()의 argparse choices가 한다.
+        self._agent = agent
 
         # phase 폴더와 그 안의 index.json이 없으면 실행할 수 없으므로 종료
         if not self._phase_dir.is_dir():
@@ -339,7 +334,7 @@ class StepExecutor:
     def _print_header(self):
         print(f"\n{'='*60}")
         print(f"  Harness Step Executor")
-        print(f"  Phase: {self._phase_name} | Steps: {self._total}")
+        print(f"  Phase: {self._phase_name} | Steps: {self._total} | Agent: {self._agent}")
         if self._auto_push:
             print(f"  Auto-push: enabled")
         print(f"{'='*60}")
@@ -503,9 +498,11 @@ def main():
     parser = argparse.ArgumentParser(description="Harness Step Executor")
     parser.add_argument("phase_dir", help="Phase directory name (e.g. 0-mvp)")
     parser.add_argument("--push", action="store_true", help="Push branch after completion")
+    parser.add_argument("--agent", choices=list(AGENT_COMMANDS), default="claude",
+                        help="Headless agent that runs each step (default: claude)")
     args = parser.parse_args()
 
-    StepExecutor(args.phase_dir, auto_push=args.push).run()
+    StepExecutor(args.phase_dir, auto_push=args.push, agent=args.agent).run()
 
 
 if __name__ == "__main__":

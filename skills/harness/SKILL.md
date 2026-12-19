@@ -170,15 +170,12 @@ execute.py를 실행하기 직전에, 최종 `phases/{task-name}/step{N}.md`와 
 반드시 **프로젝트 루트**(`phases/`가 있는 폴더)에서 실행한다. execute.py는 실행한 폴더를 프로젝트 루트로 쓴다. `{skill-dir}`은 이 스킬의 디렉토리다(Claude Code는 스킬을 불러올 때 표시되는 "Base directory for this skill" 경로, Codex는 이 SKILL.md 파일이 있는 폴더).
 
 ```bash
-python3 {skill-dir}/scripts/execute.py {task-name}        # 순차 실행
-python3 {skill-dir}/scripts/execute.py {task-name} --push  # 실행 후 push
+python3 {skill-dir}/scripts/execute.py {task-name}                 # 순차 실행 (claude)
+python3 {skill-dir}/scripts/execute.py {task-name} --push          # 실행 후 push
+python3 {skill-dir}/scripts/execute.py {task-name} --agent codex   # step을 codex로 실행
 ```
 
-step은 기본으로 `claude -p`로 실행된다. Codex에서 작업 중이면 환경 변수 `HARNESS_AGENT=codex`를 붙여 `codex exec`로 실행한다. 두 경우 모두 승인·권한 확인 없이 실행되므로(헤드리스라 답할 수 없음) 신뢰하는 프로젝트에서만 쓴다.
-
-```bash
-HARNESS_AGENT=codex python3 {skill-dir}/scripts/execute.py {task-name}
-```
+step을 실행할 에이전트는 `--agent` 옵션으로 고른다: `claude`(기본, `claude -p`) 또는 `codex`(`codex exec`). 지금 이 스킬을 쓰는 쪽이 Claude Code인지 Codex인지와 무관하다. 사용자가 에이전트를 지정했으면 그 값을 넘기고, 지정하지 않았으면 옵션을 생략한다(claude). 두 경우 모두 승인·권한 확인 없이 실행되므로(헤드리스라 답할 수 없음) 신뢰하는 프로젝트에서만 쓴다.
 
 execute.py가 자동으로 처리하는 것:
 
