@@ -12,7 +12,7 @@ English version of the steps in `../SKILL.md`. The scripts, template, and scores
 ## 2. Steps
 
 1. **Score.** `python3 -I SKILL_DIR/scripts/score.py REPO --lang en --json OUT/ai-readiness-score.json`
-   `OUT` is the path the user gave, else `REPO/docs/`, else `REPO/.claude/`, else `REPO`. Ask before overwriting a file.
+   `OUT` is the path the user gave, else `REPO/docs/`, else the agent settings folder that exists (`REPO/.claude/` or `REPO/.codex/`), else `REPO`. Ask before overwriting a file.
    Done when: exit code 0 and the JSON holds `total` and all of A–G. Without the JSON, stop here.
 2. **Verify candidates.** Open every entry of `categories.E.evidence.broken_refs` and decide: really missing, or fine (a generated file, another repository, an example). If `F.evidence.time_basis` is not `git`, say why in the report.
    Done when: every candidate has a verdict.

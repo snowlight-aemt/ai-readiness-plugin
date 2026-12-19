@@ -11,16 +11,16 @@ description: Harness 프레임워크 워크플로우(부트스트랩 → 탐색 
 
 ### 0. 부트스트랩 (docs가 없는 프로젝트)
 
-A로 가기 전에 프로젝트 루트의 `docs/`를 확인한다. `docs/`가 없거나 `PRD.md` · `ARCHITECTURE.md` · `ADR.md` 중 하나라도 없으면 아래를 진행한다. 셋 다 있으면 4번(CLAUDE.md)과 5번(git 준비)만 확인하고 A로 간다.
+A로 가기 전에 프로젝트 루트의 `docs/`를 확인한다. `docs/`가 없거나 `PRD.md` · `ARCHITECTURE.md` · `ADR.md` 중 하나라도 없으면 아래를 진행한다. 셋 다 있으면 4번(루트 규칙 파일)과 5번(git 준비)만 확인하고 A로 간다.
 
 1. 이 스킬 디렉토리의 `templates/docs/`에서 **없는 파일만** `docs/`로 복사한다. 이미 있는 파일은 절대 덮어쓰지 않는다. `UI_GUIDE.md`는 선택 문서다. UI가 있는 프로젝트일 때만 사용자에게 확인한 뒤 복사하고, 없어도 부트스트랩 완료 조건에 영향이 없다.
 2. `[[TODO: ...]]` 자리표시자는 임의로 채우지 않는다. `PRD.md` → `ADR.md` → `ARCHITECTURE.md` → `UI_GUIDE.md`(있는 경우만) 순서로 사용자에게 질문하고, 답을 받아 채운다. 템플릿의 `예: ...` 값은 제안으로만 제시한다. 채울 때는 `[[TODO:`와 `]]` 표시까지 지우고 답으로 바꾼다.
 3. 다 채운 뒤 `grep -n "\[\[TODO" docs/*.md`를 실행해 결과가 비어 있는지 확인한다. 이유: execute.py가 `docs/*.md` 전문을 매 step 가드레일로 주입하므로, 빈칸이 그대로 규칙이 된다. 중괄호 `{...}`로 검사하지 마라. 이유: JSX(`={false}`)나 TypeScript 타입 같은 코드 예시에도 걸려 빈칸과 구별되지 않는다.
-4. 프로젝트 루트에 `CLAUDE.md`가 없으면 이 스킬 디렉토리의 `templates/CLAUDE.template.md`를 루트에 `CLAUDE.md`라는 이름으로 복사하고 채운다. 이미 있으면 덮어쓰지 않는다. 템플릿 이름을 `CLAUDE.md`로 바꾸지 마라. 이유: Claude Code는 하위 폴더의 `CLAUDE.md`도 지시문으로 자동 로드하므로, 템플릿의 예시 규칙이 실제 규칙처럼 읽힌다.
+4. 프로젝트 루트에 `CLAUDE.md`도 `AGENTS.md`도 없으면, 이 스킬 디렉토리의 `templates/CLAUDE.template.md`를 루트에 복사하고 채운다. 파일 이름은 지금 쓰는 에이전트에 맞춘다: Claude Code면 `CLAUDE.md`, Codex면 `AGENTS.md`. 둘 중 하나라도 있으면 덮어쓰지 않는다. 템플릿 파일 자체의 이름을 `CLAUDE.md`·`AGENTS.md`로 바꾸지 마라. 이유: 에이전트는 하위 폴더의 `CLAUDE.md`·`AGENTS.md`도 지시문으로 자동 로드하므로, 템플릿의 예시 규칙이 실제 규칙처럼 읽힌다.
    - 기술 스택·아키텍처 규칙은 먼저 채운 `ADR.md`·`ARCHITECTURE.md`에서 가져오고, 문서에 없는 내용만 사용자에게 질문한다. `CRITICAL:` 규칙은 어기면 설계가 무너지는 것만 고른다.
    - `명령어`는 `package.json`의 scripts 등 실제 명령과 맞춘다.
-   - 다 채운 뒤 `grep -n "\[\[TODO" CLAUDE.md`의 결과가 비어 있는지 확인한다.
-   - 이유: execute.py는 루트의 `CLAUDE.md`를 docs와 함께 매 step 가드레일로 주입하고, step 검증 절차가 "CLAUDE.md CRITICAL 규칙"을 확인한다. `docs/` 안에 두면 이 경로로 읽히지 않는다.
+   - 다 채운 뒤 `grep -n "\[\[TODO" CLAUDE.md AGENTS.md`(있는 파일만)의 결과가 비어 있는지 확인한다.
+   - 이유: execute.py는 루트의 `CLAUDE.md`·`AGENTS.md`를 docs와 함께 매 step 가드레일로 주입하고, step 검증 절차가 루트 규칙 파일의 CRITICAL 규칙을 확인한다. `docs/` 안에 두면 이 경로로 읽히지 않는다.
 5. git 저장소를 준비한다. 프로젝트 루트에서 `git rev-parse --verify HEAD`가 실패하면(git 저장소가 아니거나 커밋이 하나도 없으면) 아래를 진행한다.
    - git 저장소가 아니면 `git init`을 한다.
    - 커밋할 파일에 비밀정보(`.env`, 키 파일 등)가 없는지 확인한 뒤 `git add -A`로 첫 커밋을 만든다. 커밋 메시지 예: `chore: 하네스 문서 초기화`
@@ -139,7 +139,7 @@ npm test        # 테스트 통과
 2. 아키텍처 체크리스트를 확인한다:
    - ARCHITECTURE.md 디렉토리 구조를 따르는가?
    - ADR 기술 스택을 벗어나지 않았는가?
-   - CLAUDE.md CRITICAL 규칙을 위반하지 않았는가?
+   - 루트 규칙 파일(CLAUDE.md/AGENTS.md)의 CRITICAL 규칙을 위반하지 않았는가?
 3. 결과에 따라 `phases/{task-name}/index.json`의 해당 step을 업데이트한다:
    - 성공 → `"status": "completed"`, `"summary": "산출물 한 줄 요약"`
    - 수정 3회 시도 후에도 실패 → `"status": "error"`, `"error_message": "구체적 에러 내용"`
@@ -167,17 +167,20 @@ execute.py를 실행하기 직전에, 최종 `phases/{task-name}/step{N}.md`와 
 
 #### 실행
 
-반드시 **프로젝트 루트**(`phases/`가 있는 폴더)에서 실행한다. execute.py는 실행한 폴더를 프로젝트 루트로 쓴다. `{skill-dir}`은 이 스킬의 디렉토리(스킬을 불러올 때 표시되는 "Base directory for this skill" 경로)다.
+반드시 **프로젝트 루트**(`phases/`가 있는 폴더)에서 실행한다. execute.py는 실행한 폴더를 프로젝트 루트로 쓴다. `{skill-dir}`은 이 스킬의 디렉토리다(Claude Code는 스킬을 불러올 때 표시되는 "Base directory for this skill" 경로, Codex는 이 SKILL.md 파일이 있는 폴더).
 
 ```bash
-python3 {skill-dir}/scripts/execute.py {task-name}        # 순차 실행
-python3 {skill-dir}/scripts/execute.py {task-name} --push  # 실행 후 push
+python3 {skill-dir}/scripts/execute.py {task-name}                 # 순차 실행 (claude)
+python3 {skill-dir}/scripts/execute.py {task-name} --push          # 실행 후 push
+python3 {skill-dir}/scripts/execute.py {task-name} --agent codex   # step을 codex로 실행
 ```
+
+step을 실행할 에이전트는 `--agent` 옵션으로 고른다: `claude`(기본, `claude -p`) 또는 `codex`(`codex exec`). 지금 이 스킬을 쓰는 쪽이 Claude Code인지 Codex인지와 무관하다. 사용자가 에이전트를 지정했으면 그 값을 넘기고, 지정하지 않았으면 옵션을 생략한다(claude). 두 경우 모두 승인·권한 확인 없이 실행되므로(헤드리스라 답할 수 없음) 신뢰하는 프로젝트에서만 쓴다.
 
 execute.py가 자동으로 처리하는 것:
 
 - `feat-{task-name}` 브랜치 생성/checkout
-- 가드레일 주입 — CLAUDE.md + docs/*.md 내용을 매 step 프롬프트에 포함
+- 가드레일 주입 — CLAUDE.md·AGENTS.md + docs/*.md 내용을 매 step 프롬프트에 포함
 - 컨텍스트 누적 — 완료된 step의 summary를 다음 step 프롬프트에 전달
 - 자가 교정 — 실패 시 최대 3회 재시도하며, 이전 에러 메시지를 프롬프트에 피드백
 - 2단계 커밋 — 코드 변경(`feat`)과 메타데이터(`chore`)를 분리 커밋

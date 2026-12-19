@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Audit log: append one JSON line per Claude Code tool call.
+"""Audit log: append one JSON line per tool call (Claude Code and Codex).
 
-Runs on PostToolUse (ok: true) and PostToolUseFailure (ok: false).
-Log path: GUARD_AUDIT_PATH (default ~/.claude/audit.jsonl).
+Runs on PostToolUse (ok: true) and PostToolUseFailure (ok: false; Claude Code only, Codex has no failure event).
+Log path: GUARD_AUDIT_PATH (default ~/.codex/audit.jsonl on Codex, ~/.claude/audit.jsonl otherwise).
 Only records; it never blocks. Thresholds live in threshold_guard.py.
 """
 # [전체 흐름] 도구 호출이 끝날 때마다 1번 실행된다 (기록만 하고 절대 막지 않음)
-#   1) Claude Code가 PostToolUse / PostToolUseFailure 이벤트의 훅 입력 JSON을 stdin으로 넘긴다.
+#   1) 에이전트가 PostToolUse(/ Claude Code는 PostToolUseFailure도) 이벤트의 훅 입력 JSON을 stdin으로 넘긴다.
 #   2) main() → run(payload)
 #        _ok()     : 이번 호출의 성공/실패 판정
 #        redact()  : 도구 인자·에러에서 비밀값을 가리고 긴 문자열을 자른다
@@ -65,6 +65,13 @@ def redact(obj):
     return obj
 
 
+# 기본 로그 경로. Codex의 세션 기록은 rollout-*.jsonl이라 이 이름으로 에이전트를 가린다.
+# threshold_guard.py도 이 함수를 써서 경보를 같은 파일에 남긴다.
+def default_audit_path(payload):
+    name = os.path.basename(str(payload.get("transcript_path") or ""))
+    return "~/.codex/audit.jsonl" if name.startswith("rollout-") else "~/.claude/audit.jsonl"
+
+
 # 도구 호출 성공 여부 판정
 #   - PostToolUseFailure 이벤트면 무조건 실패
 #   - PostToolUse라도 tool_response에 is_error=True 또는 success=False가 있으면 실패로 본다
@@ -78,8 +85,8 @@ def _ok(event, response):
 
 # 훅 입력 1건을 감사 로그 1줄로 바꿔 기록한다.
 def run(payload):
-    # [1] 로그 경로: GUARD_AUDIT_PATH 환경변수(테스트에서 임시 경로 주입용) → 없으면 ~/.claude/audit.jsonl
-    path = os.path.expanduser(os.environ.get("GUARD_AUDIT_PATH", "~/.claude/audit.jsonl"))
+    # [1] 로그 경로: GUARD_AUDIT_PATH 환경변수 → 없으면 에이전트별 기본 경로(~/.codex 또는 ~/.claude)
+    path = os.path.expanduser(os.environ.get("GUARD_AUDIT_PATH") or default_audit_path(payload))
     # [2] 성공/실패 판정
     ok = _ok(payload.get("hook_event_name"), payload.get("tool_response"))
     # [3] 레코드 구성: 시각(로컬 타임존, ms 단위) · 세션 · 작업 폴더 · 도구명 · 호출 ID · 마스킹된 인자 · 성공 여부

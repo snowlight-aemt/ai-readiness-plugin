@@ -21,7 +21,7 @@ metadata:
 ## 2. 순서
 
 **1) 채점.** `python3 -I SKILL_DIR/scripts/score.py REPO --json OUT/ai-readiness-score.json` (영어 보고면 `--lang en`)
-- `OUT`: 사용자가 준 경로 > `REPO/docs/` > `REPO/.claude/` > `REPO`. 이미 같은 이름의 파일이 있으면 덮어쓰기 전에 묻는다.
+- `OUT`: 사용자가 준 경로 > `REPO/docs/` > `REPO/.claude/`·`REPO/.codex/`(있는 에이전트 설정 폴더) > `REPO`. 이미 같은 이름의 파일이 있으면 덮어쓰기 전에 묻는다.
 - 완료: 종료 코드 0, JSON에 `total`과 A~G 7개가 있다. JSON이 없으면 다음 단계로 가지 않는다.
 
 **2) 후보 확인.** `categories.E.evidence.broken_refs`를 하나씩 연다. 정말 없는 경로 / 만들어질 파일·다른 저장소·예시라서 괜찮은 것으로 나눈다.
