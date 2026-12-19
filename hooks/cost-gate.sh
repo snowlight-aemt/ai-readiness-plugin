@@ -1,15 +1,16 @@
 #!/bin/bash
-# Cost Gate Hook — PreToolUse[*]
+# Cost Gate Hook — PreToolUse[*] (Claude Code·Codex 공용)
 # 세션 누적 토큰(input + cache_write + cache_read + output)이 임계값의 배수를 넘을 때마다
-# 도구 실행을 멈추고 사용자에게 계속할지 묻는다 ("ask").
+# 도구 실행을 멈추고 사용자에게 계속할지 묻는다 (Claude Code: "ask").
+# Codex는 PreToolUse의 "ask"를 지원하지 않아(훅 실패로 처리되고 도구가 그대로 실행됨) 구간마다 1회 "deny"한다.
 # 임계값: COST_GATE_TOKENS (기본 5,000,000). 0이면 비활성.
 
 # [전체 흐름] 모든 도구 호출 직전(PreToolUse, matcher "*")에 실행된다
 #   [1] 임계값 확인          → 꺼져 있으면 통과
 #   [2] 훅 입력 JSON 읽기    → 세션 ID / 트랜스크립트 경로가 없으면 통과
-#   [3] 트랜스크립트 전체를 jq로 읽어 세션 누적 토큰 계산
+#   [3] 트랜스크립트 전체를 jq로 읽어 세션 누적 토큰 계산 (Claude 형식·Codex rollout 형식 모두)
 #   [4] 누적량 / 임계값 = 단계(LEVEL). 이 세션에서 처음 도달한 단계일 때만 다음으로 진행
-#   [5] permissionDecision "ask" JSON 출력 → 사용자가 계속할지 결정
+#   [5] Claude: permissionDecision "ask" / Codex: "deny" JSON 출력
 #   ※ 분당 속도 감시는 threshold_guard.py가 PostToolUse에서 따로 담당한다.
 # ─────────────────────────────────────────────
 # [1] 임계값 설정
@@ -29,7 +30,7 @@ THRESHOLD=${COST_GATE_TOKENS:-5000000}
 # [2] 훅 입력(JSON) 읽기
 # ─────────────────────────────────────────────
 
-# Claude Code가 stdin으로 넘겨주는 JSON 전체를 변수에 담는다.
+# 에이전트(Claude Code·Codex)가 stdin으로 넘겨주는 JSON 전체를 변수에 담는다.
 #   예: {"session_id":"abc","transcript_path":"/.../xxx.jsonl","tool_name":"Bash",...}
 INPUT=$(cat)
 
@@ -46,41 +47,57 @@ TRANSCRIPT=$(echo "$INPUT" | jq -r '.transcript_path // empty')
 # [3] 누적 토큰 계산 (핵심)
 # ─────────────────────────────────────────────
 
-# 같은 message.id는 스트리밍 중복이라 마지막 줄만 센다. 깨진 줄·synthetic 응답은 무시.
+# Claude Code: 같은 message.id는 스트리밍 중복이라 마지막 줄만 센다. 깨진 줄·synthetic 응답은 무시.
+# Codex      : event_msg/token_count 줄의 info.total_token_usage.total_tokens가 이미 세션 누적값이라 마지막 값을 쓴다.
+#              (input_tokens가 캐시 읽기를 포함하므로 total_tokens = Claude 쪽 4종 합과 같은 기준)
+# 출력은 "<누적 토큰> <claude|codex>" 한 줄. 형식(에이전트)은 출력 결정("ask"/"deny")에 쓴다.
 #   ⚠ 도구를 호출할 때마다 파일 전체를 처음부터 다시 읽는다 → 파일이 커지면 느려진다.
-TOTAL=$(jq -Rn '
+read -r TOTAL AGENT < <(jq -Rnr '
   # -R : 각 줄을 JSON이 아닌 "문자열"로 읽는다
   # -n : 자동 입력을 하지 않고, 아래 inputs로 한 줄씩 직접 꺼낸다
+  # -r : 결과 문자열을 따옴표 없이 출력
 
-  # reduce <스트림> as $m (초기값; 누적식)
+  # reduce <스트림> as $x (초기값; 누적식)
+  #   ⚠ 거르기(select)는 반드시 스트림 쪽에서 한다. 누적식 안에서 select가 비면 상태가 null로 바뀐다.
   reduce (
       inputs                                   # 파일의 줄을 하나씩 꺼낸다(문자열)
       | fromjson?                              # JSON 파싱. 실패한 줄(기록 중이라 잘린 줄 등)은 ? 덕분에 조용히 건너뜀
-      | select(.type == "assistant")           # 모델 응답 줄만 남긴다(user, system 줄 제외)
-      | .message                               # 실제 API 응답 객체로 들어간다
-      | select(.usage != null                  # usage 정보가 있는 것만
-               and .model != "<synthetic>")    # Claude Code가 만든 가짜 응답(인터럽트 등)은 제외
-    ) as $m
+      | objects
+      | if .type == "event_msg" and .payload.type? == "token_count" then
+          # Codex: 세션 누적값. info가 null인 줄은 건너뛴다
+          {codex: (.payload.info.total_token_usage.total_tokens? // empty)}
+        else
+          select(.type == "assistant")         # Claude: 모델 응답 줄만 남긴다(user, system 줄 제외)
+          | .message                           # 실제 API 응답 객체로 들어간다
+          | select(.usage != null              # usage 정보가 있는 것만
+                   and .model != "<synthetic>")  # Claude Code가 만든 가짜 응답(인터럽트 등)은 제외
+          | {claude: .}
+        end
+    ) as $x
 
     # 초기 누적값:
-    #   n  : 지금까지 처리한 메시지 수(id가 없을 때 고유 키를 만드는 데 사용)
-    #   by : { message.id : 그 메시지의 토큰 합 } 맵
-    ({n: 0, by: {}};
+    #   n     : 지금까지 처리한 Claude 메시지 수(id가 없을 때 고유 키를 만드는 데 사용)
+    #   by    : { message.id : 그 메시지의 토큰 합 } 맵 (Claude)
+    #   codex : 마지막으로 본 Codex 세션 누적값 (없으면 null)
+    ({n: 0, by: {}, codex: null};
 
-     .n += 1                                   # 카운터 증가
+     if $x.codex != null then .codex = $x.codex   # Codex: 마지막 누적값으로 덮어쓴다
+     else
+       $x.claude as $m
+       | .n += 1                                   # 카운터 증가
+       # message.id를 키로 저장한다. 같은 id가 다시 나오면 "덮어쓰기"
+       #   → 한 응답이 여러 줄(text, tool_use 블록 등)로 나뉘어 기록돼도 한 번만 집계된다.
+       # id가 없으면 "noid-1", "noid-2"처럼 고유 키를 만들어 각각 따로 센다.
+       | .by[$m.id // "noid-\(.n)"] = ($m.usage
+           | (.input_tokens // 0)                    # 캐시되지 않은 입력
+           + (.cache_creation_input_tokens // 0)     # 캐시에 새로 쓴 입력
+           + (.cache_read_input_tokens // 0)         # 캐시에서 읽은 입력 ⚠ 턴마다 컨텍스트 전체가 다시 잡혀서 빠르게 불어남
+           + (.output_tokens // 0))                  # 출력
+           # // 0 : 필드가 없으면 0으로 처리
+     end)
 
-     # message.id를 키로 저장한다. 같은 id가 다시 나오면 "덮어쓰기"
-     #   → 한 응답이 여러 줄(text, tool_use 블록 등)로 나뉘어 기록돼도 한 번만 집계된다.
-     # id가 없으면 "noid-1", "noid-2"처럼 고유 키를 만들어 각각 따로 센다.
-     | .by[$m.id // "noid-\(.n)"] = ($m.usage
-         | (.input_tokens // 0)                    # 캐시되지 않은 입력
-         + (.cache_creation_input_tokens // 0)     # 캐시에 새로 쓴 입력
-         + (.cache_read_input_tokens // 0)         # 캐시에서 읽은 입력 ⚠ 턴마다 컨텍스트 전체가 다시 잡혀서 빠르게 불어남
-         + (.output_tokens // 0)))                 # 출력
-         # // 0 : 필드가 없으면 0으로 처리
-
-  # 맵의 값만 배열로 모아 전부 더한다. 비어 있으면(add 결과가 null) 0
-  | [.by[]] | add // 0' "$TRANSCRIPT" 2>/dev/null)
+  # Codex 누적값이 있으면 그것을, 아니면 Claude 맵의 값을 모두 더한다. 비어 있으면(add 결과가 null) 0
+  | if .codex != null then "\(.codex) codex" else "\([.by[]] | add // 0) claude" end' "$TRANSCRIPT" 2>/dev/null)
 
 # jq가 실패해서 결과가 비어 있으면 통과시킨다.
 [ -n "$TOTAL" ] || exit 0
@@ -117,7 +134,7 @@ LAST=$(cat "$STATE_FILE" 2>/dev/null || echo 0)
 mkdir -p "$STATE_DIR" && echo "$LEVEL" > "$STATE_FILE"
 
 # ─────────────────────────────────────────────
-# [5] Claude Code에 "ask" 결정 반환
+# [5] 결정 반환: Claude Code는 "ask", Codex는 "deny"
 # ─────────────────────────────────────────────
 
 # 숫자를 "12.3M" 형식으로 바꾸는 헬퍼 함수
@@ -131,12 +148,23 @@ fmt() { echo "$1" | awk '{ printf "%.1fM", $1 / 1000000 }'; }
 #     - $(fmt "$TOTAL")                       → 현재 누적량
 #     - ${LEVEL}배, $(fmt $((THRESHOLD*LEVEL)))       → 이번에 넘은 기준선
 #     - $(fmt $((THRESHOLD*(LEVEL+1))))       → 다음에 확인할 기준선
+#   Codex는 "ask"가 없으므로 이번 호출만 "deny"한다. 상태 파일에 단계를 이미 기록했으므로
+#   같은 작업을 다시 시도하면 통과한다 → 모델이 사용자에게 알리고 확인받은 뒤 재시도하도록 사유에 적는다.
+MSG="COST GATE: 이 세션의 누적 토큰이 $(fmt "$TOTAL")으로 임계값의 ${LEVEL}배($(fmt $((THRESHOLD * LEVEL))))를 넘었습니다."
+NEXT="다음 확인은 $(fmt $((THRESHOLD * (LEVEL + 1))))에서 합니다. (임계값 변경: COST_GATE_TOKENS)"
+if [ "$AGENT" = "codex" ]; then
+  DECISION=deny
+  REASON="$MSG 이 도구 호출은 한 번 막았습니다. 사용자에게 누적 사용량을 알리고 계속할지 확인한 뒤, 같은 작업을 다시 시도하면 진행됩니다. $NEXT"
+else
+  DECISION=ask
+  REASON="$MSG 계속 진행할까요? $NEXT"
+fi
 cat << EOF
 {
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",
-    "permissionDecision": "ask",
-    "permissionDecisionReason": "COST GATE: 이 세션의 누적 토큰이 $(fmt "$TOTAL")으로 임계값의 ${LEVEL}배($(fmt $((THRESHOLD * LEVEL))))를 넘었습니다. 계속 진행할까요? 다음 확인은 $(fmt $((THRESHOLD * (LEVEL + 1))))에서 합니다. (임계값 변경: COST_GATE_TOKENS)"
+    "permissionDecision": "${DECISION}",
+    "permissionDecisionReason": "${REASON}"
   }
 }
 EOF

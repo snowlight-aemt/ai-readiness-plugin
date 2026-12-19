@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Threshold guard: stop Claude when tool calls or token usage run away.
+"""Threshold guard: stop the agent (Claude Code or Codex) when tool calls or token usage run away.
 
-Runs on PostToolUse and PostToolUseFailure. Counts fresh tokens
-(input + cache_creation + output) from the session transcript and stops Claude when:
+Runs on PostToolUse and PostToolUseFailure. Counts fresh tokens from the session transcript
+(Claude: input + cache_creation + output; Codex: input - cached_input + output) and stops the agent when:
   - loop:      tool calls in the last 60s  > GUARD_MAX_CALLS_PER_MIN   (default 30)
   - burn_rate: fresh tokens in the last 60s > GUARD_MAX_TOKENS_PER_MIN (default 150000)
 The session total is left to cost-gate.sh.
 
-Each alert is also appended to the audit log (GUARD_AUDIT_PATH, default ~/.claude/audit.jsonl)
+Each alert is also appended to the audit log (GUARD_AUDIT_PATH, default as in audit_log.py)
 as a "type": "alert" line. Per-session state lives in ${CLAUDE_PLUGIN_DATA:-$TMPDIR}/threshold-guard.
 """
 # [전체 흐름] 도구 호출이 끝날 때마다 1번 실행된다
@@ -32,6 +32,8 @@ import sys
 import tempfile
 import time
 from datetime import datetime
+
+from audit_log import default_audit_path  # 같은 hooks/ 폴더 (스크립트 폴더가 sys.path에 들어간다)
 
 WINDOW = 60          # seconds for per-minute metrics
 COOLDOWN = 60        # seconds before the same per-minute alert may fire again
@@ -82,6 +84,20 @@ def ingest_transcript(path, state):
         try:
             e = json.loads(raw)
         except ValueError:
+            continue
+        # Codex: event_msg/token_count 줄의 last_token_usage가 이번 턴 사용량이다.
+        #   input_tokens가 캐시 적중분(cached_input_tokens)을 포함하므로 빼서 Claude와 같은 fresh 기준을 맞춘다.
+        #   message id가 없어 중복 제거는 offset 증분 읽기에 맡긴다. info가 null인 줄은 건너뛴다.
+        if e.get("type") == "event_msg":
+            p = e.get("payload") or {}
+            usage = (p.get("info") or {}).get("last_token_usage") if p.get("type") == "token_count" else None
+            if usage:
+                fresh = ((usage.get("input_tokens") or 0) - (usage.get("cached_input_tokens") or 0)
+                         + (usage.get("output_tokens") or 0))
+                try:
+                    state["recent_tokens"].append([_epoch(e["timestamp"]), fresh])
+                except (KeyError, ValueError):
+                    pass
             continue
         # 모델 응답(assistant) 줄만 대상
         if e.get("type") != "assistant":
@@ -148,7 +164,7 @@ def run(payload):
     # [1] 경로·세션 준비
     #     상태 디렉터리: CLAUDE_PLUGIN_DATA(플러그인 영구 데이터) → 없으면 시스템 임시 폴더
     now = time.time()
-    audit_path = os.path.expanduser(os.environ.get("GUARD_AUDIT_PATH", "~/.claude/audit.jsonl"))
+    audit_path = os.path.expanduser(os.environ.get("GUARD_AUDIT_PATH") or default_audit_path(payload))
     state_dir = os.path.join(os.environ.get("CLAUDE_PLUGIN_DATA") or tempfile.gettempdir(), "threshold-guard")
     session = str(payload.get("session_id") or "unknown")
 
@@ -177,8 +193,8 @@ def run(payload):
     # [4] 경고가 없으면 None → main()이 아무것도 출력하지 않음 = 그대로 계속 진행
     if not alerts:
         return None
-    # [5] 경고가 있으면 audit 로그에 남기고 Claude Code에 중단 지시를 반환
-    #     continue: False → Claude가 다음 동작을 멈춤
+    # [5] 경고가 있으면 audit 로그에 남기고 에이전트에 중단 지시를 반환
+    #     continue: False → 에이전트가 다음 동작을 멈춤 (Codex도 PostToolUse에서는 지원)
     #     stopReason      → 중단 사유
     #     systemMessage   → 사용자 화면에 보이는 경고 메시지
     _append_alerts(audit_path, session, alerts)

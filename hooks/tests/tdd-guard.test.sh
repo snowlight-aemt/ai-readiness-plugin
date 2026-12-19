@@ -44,4 +44,30 @@ check "상위 경로 test-projects" deny "$P/src/foo.ts"
 touch "$P/src/inspect.test.ts"
 check "테스트가 있는 inspect.ts" pass "$P/src/inspect.ts"
 
+# 5) Codex apply_patch: 패치 문자열의 경로(cwd 기준 상대경로)를 파일마다 판정한다.
+#    Codex는 CLAUDE_PROJECT_DIR를 주지 않으므로 이 블록에서는 빼고 stdin의 cwd만 준다.
+run_patch() { # patch -> stdout
+  jq -n --arg cwd "$P" --arg patch "$1" '{tool_name:"apply_patch",cwd:$cwd,tool_input:{command:$patch}}' \
+    | (cd "$P" && env -u CLAUDE_PROJECT_DIR bash "$HOOK")
+}
+check_patch() { # name expected(deny|pass) patch
+  local got=pass
+  run_patch "$3" | grep -q '"permissionDecision": *"deny"' && got=deny
+  if [ "$got" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1 (expected $2, got $got)"; FAIL=1; fi
+}
+patch() { printf '*** Begin Patch\n%s\n*** End Patch' "$1"; }
+
+check_patch "codex: 테스트 없는 파일 Add"       deny "$(patch $'*** Add File: src/foo.ts\n+x')"
+check_patch "codex: 테스트 있는 파일 Update"    pass "$(patch $'*** Update File: src/inspect.ts\n@@\n-a\n+b')"
+check_patch "codex: 테스트 파일 자체 Add"       pass "$(patch $'*** Add File: src/foo.test.ts\n+x')"
+check_patch "codex: Delete만 있음"              pass "$(patch '*** Delete File: src/foo.ts')"
+check_patch "codex: 여러 파일 중 하나 위반"     deny "$(patch $'*** Update File: src/inspect.ts\n@@\n+b\n*** Add File: src/bar.ts\n+x')"
+check_patch "codex: Move to 대상이 위반"        deny "$(patch $'*** Update File: src/inspect.ts\n*** Move to: src/moved.ts\n@@\n+b')"
+check_patch "codex: 상위 경로 test-projects"    deny "$(patch $'*** Add File: src/latest.ts\n+x')"
+check_patch "codex: 비대상 확장자"              pass "$(patch $'*** Add File: notes.txt\n+x')"
+# 위반 파일 이름이 사유에 모두 나와야 한다
+reason=$(run_patch "$(patch $'*** Add File: src/a1.ts\n+x\n*** Add File: src/b2.ts\n+x')")
+if echo "$reason" | grep -q a1 && echo "$reason" | grep -q b2; then echo "ok   codex: 사유에 위반 파일 모두 표시"
+else echo "FAIL codex: 사유에 위반 파일 모두 표시"; FAIL=1; fi
+
 exit $FAIL

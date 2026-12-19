@@ -4,6 +4,7 @@ Harness Step Executor — phase 내 step을 순차 실행하고 자가 교정한
 
 Usage (프로젝트 루트에서 실행):
     python3 <harness 스킬 디렉토리>/scripts/execute.py <phase-dir> [--push]
+    HARNESS_AGENT=codex python3 ... : step을 Codex(codex exec)로 실행 (기본: claude)
 """
 
 # [전체 흐름]  python3 execute.py <phase-dir> [--push]
@@ -11,10 +12,10 @@ Usage (프로젝트 루트에서 실행):
 #     1) _print_header()       : 실행 정보 출력
 #     2) _check_blockers()     : 직전에 error/blocked로 멈춘 step이 있으면 즉시 종료 (사람이 고친 뒤 재실행)
 #     3) _checkout_branch()    : feat-<phase> 브랜치로 이동 (없으면 생성)
-#     4) _load_guardrails()    : CLAUDE.md + docs/*.md 를 읽어 모든 프롬프트 앞에 붙일 규칙 텍스트 생성
+#     4) _load_guardrails()    : CLAUDE.md·AGENTS.md + docs/*.md 를 읽어 모든 프롬프트 앞에 붙일 규칙 텍스트 생성
 #     5) _ensure_created_at()  : phase index.json에 created_at 기록 (최초 1회)
 #     6) _execute_all_steps()  : status가 pending인 step을 하나씩 꺼내 _execute_single_step() 반복
-#          └ 각 step: 프롬프트 조립 → 헤드리스 claude 실행 → claude가 갱신한 index.json의 status 확인
+#          └ 각 step: 프롬프트 조립 → 헤드리스 에이전트(claude 또는 codex) 실행 → 에이전트가 갱신한 index.json의 status 확인
 #               completed → 커밋 후 다음 step
 #               blocked   → 종료 코드 2 (사용자 개입 필요)
 #               그 외      → 에러 메시지를 다음 프롬프트에 넣어 재시도 (최대 MAX_RETRIES회), 끝내 실패하면 종료 코드 1
@@ -40,6 +41,18 @@ from typing import Optional
 
 # 프로젝트 루트 = 실행한 폴더. 플러그인으로 설치되면 스크립트 위치(플러그인 캐시)와 프로젝트가 무관하다.
 ROOT = Path.cwd()
+
+# step을 실행할 헤드리스 에이전트 (HARNESS_AGENT로 선택)
+#   claude : -p 비대화형 1회 실행, 권한 확인 생략, 결과를 JSON으로
+#   codex  : exec 비대화형 1회 실행, 승인·샌드박스 생략(claude의 --dangerously-skip-permissions에 해당),
+#            결과를 JSONL 이벤트로, -C로 작업 루트 지정
+# 프롬프트는 두 경우 모두 마지막 인자로 붙인다.
+AGENT_COMMANDS = {
+    "claude": lambda root: ["claude", "-p", "--dangerously-skip-permissions", "--output-format", "json"],
+    "codex": lambda root: ["codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--json", "-C", root],
+}
+# 루트 규칙 파일: Claude Code는 CLAUDE.md, Codex는 AGENTS.md를 읽는다. 있는 것을 모두 가드레일에 넣는다.
+RULE_FILES = ("CLAUDE.md", "AGENTS.md")
 
 
 # stderr에 회전 아이콘과 경과 초를 표시하는 컨텍스트 매니저.
@@ -93,6 +106,12 @@ class StepExecutor:
         self._phase_dir_name = phase_dir_name
         self._top_index_file = self._phases_dir / "index.json"
         self._auto_push = auto_push
+
+        # 실행 에이전트. 모르는 값이면 step을 돌리기 전에 종료한다.
+        self._agent = os.environ.get("HARNESS_AGENT") or "claude"
+        if self._agent not in AGENT_COMMANDS:
+            print(f"ERROR: HARNESS_AGENT={self._agent!r} — {' / '.join(AGENT_COMMANDS)} 중 하나여야 합니다")
+            sys.exit(1)
 
         # phase 폴더와 그 안의 index.json이 없으면 실행할 수 없으므로 종료
         if not self._phase_dir.is_dir():
@@ -218,12 +237,16 @@ class StepExecutor:
     # --- guardrails & context ---
 
     # 모든 step 프롬프트 앞에 붙일 '가드레일' 텍스트.
-    # 프로젝트 루트의 CLAUDE.md와 docs/*.md(이름순)를 섹션으로 이어 붙인다.
+    # 프로젝트 루트의 CLAUDE.md·AGENTS.md와 docs/*.md(이름순)를 섹션으로 이어 붙인다.
+    # 한 파일이 다른 파일을 가리키는 심링크면(예: CLAUDE.md -> AGENTS.md) 한 번만 넣는다.
     def _load_guardrails(self) -> str:
         sections = []
-        claude_md = ROOT / "CLAUDE.md"
-        if claude_md.exists():
-            sections.append(f"## 프로젝트 규칙 (CLAUDE.md)\n\n{claude_md.read_text()}")
+        seen = set()
+        for name in RULE_FILES:
+            rule = ROOT / name
+            if rule.exists() and rule.resolve() not in seen:
+                seen.add(rule.resolve())
+                sections.append(f"## 프로젝트 규칙 ({name})\n\n{rule.read_text()}")
         docs_dir = ROOT / "docs"
         if docs_dir.is_dir():
             for doc in sorted(docs_dir.glob("*.md")):
@@ -275,15 +298,12 @@ class StepExecutor:
             f"   {commit_example}\n\n---\n\n"
         )
 
-    # --- Claude 호출 ---
+    # --- 에이전트 호출 ---
 
-    # step<N>.md를 preamble 뒤에 붙여 헤드리스 claude를 실행한다.
-    #   -p                             : 비대화형 1회 실행
-    #   --dangerously-skip-permissions : 권한 확인 없이 실행
-    #   --output-format json           : 결과를 JSON으로 받음
+    # step<N>.md를 preamble 뒤에 붙여 헤드리스 에이전트를 실행한다. (명령은 AGENT_COMMANDS 참고)
     #   timeout=1800                   : 30분 초과 시 TimeoutExpired 예외
     # 실행 결과는 step<N>-output.json에 저장한다. (성공 여부 판단은 반환값이 아니라 index.json으로 한다)
-    def _invoke_claude(self, step: dict, preamble: str) -> dict:
+    def _invoke_agent(self, step: dict, preamble: str) -> dict:
         step_num, step_name = step["step"], step["name"]
         step_file = self._phase_dir / f"step{step_num}.md"
 
@@ -293,12 +313,13 @@ class StepExecutor:
 
         prompt = preamble + step_file.read_text()
         result = subprocess.run(
-            ["claude", "-p", "--dangerously-skip-permissions", "--output-format", "json", prompt],
-            cwd=self._root, capture_output=True, text=True, timeout=1800,
+            AGENT_COMMANDS[self._agent](self._root) + [prompt],
+            # stdin=DEVNULL: codex exec는 stdin이 TTY가 아니면 추가 입력을 기다리며 멈춘다. 프롬프트는 인자로 넘긴다.
+            cwd=self._root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1800,
         )
 
         if result.returncode != 0:
-            print(f"\n  WARN: Claude가 비정상 종료됨 (code {result.returncode})")
+            print(f"\n  WARN: {self._agent}가 비정상 종료됨 (code {result.returncode})")
             if result.stderr:
                 print(f"  stderr: {result.stderr[:500]}")
 
@@ -368,12 +389,12 @@ class StepExecutor:
             if attempt > 1:
                 tag += f" [retry {attempt}/{self.MAX_RETRIES}]"
 
-            # claude 실행 (실행 중에는 진행 표시기가 돈다)
+            # 에이전트 실행 (실행 중에는 진행 표시기가 돈다)
             with progress_indicator(tag) as pi:
-                self._invoke_claude(step, preamble)
+                self._invoke_agent(step, preamble)
             elapsed = int(pi.elapsed)  # elapsed는 with 종료(finally) 시점에 채워진다
 
-            # claude가 갱신했을 index.json을 다시 읽어 이번 step의 status를 확인한다
+            # 에이전트가 갱신했을 index.json을 다시 읽어 이번 step의 status를 확인한다
             index = self._read_json(self._index_file)
             status = next((s.get("status", "pending") for s in index["steps"] if s["step"] == step_num), "pending")
             ts = self._stamp()

@@ -173,6 +173,27 @@ class TestLoadGuardrails:
         assert "CLAUDE.md" not in result
         assert "Architecture" in result
 
+    def test_loads_agents_md_too(self, executor, tmp_project):
+        # Codex 프로젝트는 루트 규칙 파일이 AGENTS.md다. 둘 다 있으면 둘 다 넣는다.
+        (tmp_project / "AGENTS.md").write_text("# Agents rules\n- codex rule")
+        with patch.object(ex, "ROOT", tmp_project):
+            result = executor._load_guardrails()
+        assert "rule one" in result and "codex rule" in result
+        assert result.index("CLAUDE.md") < result.index("AGENTS.md")
+
+    def test_agents_md_only(self, executor, tmp_project):
+        (tmp_project / "CLAUDE.md").unlink()
+        (tmp_project / "AGENTS.md").write_text("# Agents rules")
+        with patch.object(ex, "ROOT", tmp_project):
+            result = executor._load_guardrails()
+        assert "프로젝트 규칙 (AGENTS.md)" in result
+
+    def test_symlinked_rule_files_loaded_once(self, executor, tmp_project):
+        (tmp_project / "AGENTS.md").symlink_to("CLAUDE.md")
+        with patch.object(ex, "ROOT", tmp_project):
+            result = executor._load_guardrails()
+        assert result.count("rule one") == 1
+
     def test_no_docs_dir(self, executor, tmp_project):
         import shutil
         shutil.rmtree(tmp_project / "docs")
@@ -420,7 +441,7 @@ class TestCommitStep:
 
 
 # ---------------------------------------------------------------------------
-# _invoke_claude (mocked)
+# _invoke_agent (mocked)
 # ---------------------------------------------------------------------------
 
 class TestInvokeClaude:
@@ -430,7 +451,7 @@ class TestInvokeClaude:
         preamble = "PREAMBLE\n"
 
         with patch("subprocess.run", return_value=mock_result) as mock_run:
-            output = executor._invoke_claude(step, preamble)
+            output = executor._invoke_agent(step, preamble)
 
         cmd = mock_run.call_args[0][0]
         assert cmd[0] == "claude"
@@ -445,7 +466,7 @@ class TestInvokeClaude:
         step = {"step": 2, "name": "ui"}
 
         with patch("subprocess.run", return_value=mock_result):
-            executor._invoke_claude(step, "preamble")
+            executor._invoke_agent(step, "preamble")
 
         output_file = executor._phase_dir / "step2-output.json"
         assert output_file.exists()
@@ -457,17 +478,59 @@ class TestInvokeClaude:
     def test_nonexistent_step_file_exits(self, executor):
         step = {"step": 99, "name": "nonexistent"}
         with pytest.raises(SystemExit) as exc_info:
-            executor._invoke_claude(step, "preamble")
+            executor._invoke_agent(step, "preamble")
         assert exc_info.value.code == 1
+
+    def test_invokes_codex_when_harness_agent_is_codex(self, executor):
+        mock_result = MagicMock(returncode=0, stdout='{"type":"turn.completed"}', stderr="")
+        executor._agent = "codex"
+        with patch("subprocess.run", return_value=mock_result) as mock_run:
+            executor._invoke_agent({"step": 2, "name": "ui"}, "PREAMBLE\n")
+        cmd = mock_run.call_args[0][0]
+        assert cmd[:2] == ["codex", "exec"]
+        assert "--dangerously-bypass-approvals-and-sandbox" in cmd
+        assert "--json" in cmd
+        assert cmd[cmd.index("-C") + 1] == executor._root
+        assert "PREAMBLE" in cmd[-1] and "UI를 구현하세요" in cmd[-1]
+
+    @pytest.mark.parametrize("agent", ["claude", "codex"])
+    def test_stdin_is_closed(self, executor, agent):
+        # codex exec는 stdin이 TTY가 아니면 추가 입력을 기다리며 멈춘다 → 항상 DEVNULL
+        executor._agent = agent
+        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="", stderr="")) as mock_run:
+            executor._invoke_agent({"step": 2, "name": "ui"}, "preamble")
+        assert mock_run.call_args[1]["stdin"] is subprocess.DEVNULL
 
     def test_timeout_is_1800(self, executor):
         mock_result = MagicMock(returncode=0, stdout="{}", stderr="")
         step = {"step": 2, "name": "ui"}
 
         with patch("subprocess.run", return_value=mock_result) as mock_run:
-            executor._invoke_claude(step, "preamble")
+            executor._invoke_agent(step, "preamble")
 
         assert mock_run.call_args[1]["timeout"] == 1800
+
+
+# ---------------------------------------------------------------------------
+# HARNESS_AGENT 선택
+# ---------------------------------------------------------------------------
+
+class TestAgentSelection:
+    def test_default_is_claude(self, tmp_project, phase_dir, monkeypatch):
+        monkeypatch.delenv("HARNESS_AGENT", raising=False)
+        with patch.object(ex, "ROOT", tmp_project):
+            assert ex.StepExecutor("0-mvp")._agent == "claude"
+
+    def test_env_selects_codex(self, tmp_project, phase_dir, monkeypatch):
+        monkeypatch.setenv("HARNESS_AGENT", "codex")
+        with patch.object(ex, "ROOT", tmp_project):
+            assert ex.StepExecutor("0-mvp")._agent == "codex"
+
+    def test_unknown_agent_exits(self, tmp_project, phase_dir, monkeypatch):
+        monkeypatch.setenv("HARNESS_AGENT", "gpt")
+        with patch.object(ex, "ROOT", tmp_project), pytest.raises(SystemExit) as e:
+            ex.StepExecutor("0-mvp")
+        assert e.value.code == 1
 
 
 # ---------------------------------------------------------------------------
@@ -506,7 +569,7 @@ class TestExecuteSingleStepElapsed:
             executor._index_file.write_text(json.dumps(index))
 
         step = {"step": 2, "name": "ui", "status": "pending"}
-        with patch.object(executor, "_invoke_claude", side_effect=fake_invoke), \
+        with patch.object(executor, "_invoke_agent", side_effect=fake_invoke), \
              patch.object(executor, "_commit_step"):
             assert executor._execute_single_step(step, "guardrails") is True
 

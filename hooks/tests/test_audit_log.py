@@ -57,6 +57,24 @@ class AuditHookTest(unittest.TestCase):
             self.assertEqual(lines[0]["args"]["token"], "[REDACTED]")
             self.assertEqual(lines[1]["error"], "boom")
 
+    def test_default_log_path_follows_agent(self):
+        # GUARD_AUDIT_PATH가 없으면: Codex(transcript가 rollout-*.jsonl)는 ~/.codex, 그 밖에는 ~/.claude
+        env = {k: v for k, v in os.environ.items() if k != "GUARD_AUDIT_PATH"}
+        with tempfile.TemporaryDirectory() as d:
+            env["HOME"] = d
+            codex = {"session_id": "c1", "cwd": d, "tool_name": "apply_patch", "hook_event_name": "PostToolUse",
+                     "transcript_path": os.path.join(d, "sessions", "rollout-2026-x.jsonl"),
+                     "tool_input": {"command": "*** Begin Patch\n*** Add File: a.txt\n+x\n*** End Patch"}}
+            claude = {"session_id": "s1", "cwd": d, "tool_name": "Bash", "hook_event_name": "PostToolUse",
+                      "transcript_path": os.path.join(d, "abc.jsonl"), "tool_input": {"command": "ls"}}
+            for payload in (codex, claude):
+                subprocess.run([sys.executable, SCRIPT], input=json.dumps(payload), env=env,
+                               capture_output=True, text=True, timeout=10)
+            with open(os.path.join(d, ".codex", "audit.jsonl")) as f:
+                self.assertEqual([json.loads(l)["tool"] for l in f], ["apply_patch"])
+            with open(os.path.join(d, ".claude", "audit.jsonl")) as f:
+                self.assertEqual([json.loads(l)["tool"] for l in f], ["Bash"])
+
     def test_bad_input_never_breaks_the_session(self):
         with tempfile.TemporaryDirectory() as d:
             p = run_hook("not json", {"GUARD_AUDIT_PATH": os.path.join(d, "a.jsonl")})

@@ -1,6 +1,8 @@
 # ai-readiness
 
-저장소가 코딩 에이전트와 일할 준비가 됐는지 채점하고, 에이전트 작업을 설계·검증·감시하는 스킬과 훅을 모은 Claude Code 플러그인.
+저장소가 코딩 에이전트와 일할 준비가 됐는지 채점하고, 에이전트 작업을 설계·검증·감시하는 스킬과 훅을 모은 플러그인. Claude Code와 Codex(codex-cli 0.179에서 확인)에서 같은 저장소로 동작한다.
+
+스킬 호출: Claude Code는 `/ai-readiness:<스킬>`, Codex는 `$ai-readiness:<스킬>`(또는 `/skills`에서 선택).
 
 | 구성 | 내용 |
 |------|------|
@@ -8,13 +10,15 @@
 | `skills/harness/` | 문서(PRD·ADR·ARCHITECTURE) 부트스트랩 → step 설계 → `phases/` 생성 → `execute.py`로 step별 헤드리스 실행·자가 교정·커밋. 호출: `/ai-readiness:harness` |
 | `skills/review/` | Harness 문서(CLAUDE.md·ARCHITECTURE.md·ADR.md) 기준으로 변경 사항이 아키텍처·기술 스택·테스트·CRITICAL 규칙·빌드를 지키는지 체크리스트 표로 보고. 호출: `/ai-readiness:review` |
 | `skills/improve-token-efficiency/` | 이 프로젝트의 Claude Code 세션 기록(`~/.claude/projects`)으로 토큰·API 정가 환산 금액·캐시 적중률·어림 점수를 세고 HTML 보고서 생성. 호출: `/ai-readiness:improve-token-efficiency` |
-| `hooks/tdd-guard.sh` | Edit/Write로 JS/TS 구현 파일을 쓰기 전에 테스트 파일이 있는지 확인하고, 없으면 차단 |
-| `hooks/cost-gate.sh` | 세션 누적 토큰이 임계값(기본 5M)의 배수를 넘을 때마다 도구 실행을 멈추고 계속할지 확인 요청 |
-| `hooks/audit_log.py` | 모든 도구 호출(성공·실패)을 `~/.claude/audit.jsonl`에 JSON 한 줄씩 기록 (민감값 가림) |
+| `hooks/tdd-guard.sh` | Edit/Write(Codex는 apply_patch)로 JS/TS 구현 파일을 쓰기 전에 테스트 파일이 있는지 확인하고, 없으면 차단 |
+| `hooks/cost-gate.sh` | 세션 누적 토큰이 임계값(기본 5M)의 배수를 넘을 때마다 도구 실행을 멈추고 계속할지 확인 요청 (Codex는 1회 차단) |
+| `hooks/audit_log.py` | 모든 도구 호출(성공·실패)을 `~/.claude/audit.jsonl`(Codex는 `~/.codex/audit.jsonl`)에 JSON 한 줄씩 기록 (민감값 가림) |
 | `hooks/threshold_guard.py` | 분당 도구 호출(루프)·분당 토큰(폭주)이 임계값을 넘으면 작업을 멈추고 audit log에 경보 기록 |
 | `hooks/readiness-report.sh` | **비활성** (v1.3.0에서 `hooks.json` 등록 해제). `git commit` 직전에 cartography 스킬을 헤드리스로 실행해 `report/readiness-<날짜>.html`을 커밋에 포함하던 훅 |
 
 ## 설치
+
+### Claude Code
 
 ```
 /plugin marketplace add <이 저장소 경로>
@@ -23,6 +27,30 @@
 
 설치 후 `/hooks`를 한 번 열거나 세션을 재시작해야 훅이 로드됩니다.
 설치 없이 한 세션만 써 보려면: `claude --plugin-dir <이 저장소 경로>`
+
+### Codex
+
+같은 `.claude-plugin/` 매니페스트를 Codex가 그대로 읽는다(별도 매니페스트 없음).
+
+```bash
+codex plugin marketplace add <이 저장소 경로>
+codex plugin add ai-readiness@ai-readiness-local
+```
+
+- 플러그인 훅은 설치만으로는 실행되지 않는다. 세션에서 `/hooks`를 열어 훅을 검토·신뢰해야 한다(`codex exec`에서 일회성으로 건너뛰려면 `--dangerously-bypass-hook-trust`).
+- 저장소를 고친 뒤에는 `codex plugin add ai-readiness@ai-readiness-local`로 다시 설치해야 캐시(`~/.codex/plugins/cache/`)에 반영된다.
+- 제거: `codex plugin remove ai-readiness@ai-readiness-local`, `codex plugin marketplace remove ai-readiness-local`
+
+### Codex에서 다른 점
+
+| 구성 | Claude Code | Codex |
+|------|-------------|-------|
+| tdd-guard | Edit/Write의 `file_path` | `apply_patch` 패치의 `Add File`·`Update File`·`Move to` 경로를 모두 검사(하나라도 위반이면 차단). 프로젝트 루트는 훅 입력의 `cwd` |
+| cost-gate | `ask`로 확인 창 | Codex는 `ask`를 지원하지 않아(실패로 처리되고 도구가 그대로 실행됨) 구간마다 **한 번 `deny`**. 같은 작업을 다시 시도하면 통과. Codex는 사용량(`token_count`)을 도구 호출이 끝난 뒤 기록하므로 한 호출 늦게 반영된다(세션 첫 도구 호출은 항상 통과) |
+| audit-log | 실패 호출은 `PostToolUseFailure`로 `ok: false` | 실패 이벤트가 없어 성공·실패를 구분하지 못한다(`ok`는 `tool_response`로만 판정). 기본 경로 `~/.codex/audit.jsonl` |
+| threshold-guard | 새 토큰 = `input + cache_write + output` | rollout의 `token_count.last_token_usage`로 `input - cached_input + output` |
+| harness | `claude -p` | `HARNESS_AGENT=codex`이면 `codex exec`. 루트 규칙 파일로 `AGENTS.md`도 읽는다 |
+| improve-token-efficiency | 지원 | **미지원** (Codex 세션 기록 파서는 후속 작업) |
 
 ## 스킬: ai-readiness-cartography
 
@@ -36,20 +64,22 @@
 
 - `execute.py`는 **실행한 폴더를 프로젝트 루트로** 쓴다. 프로젝트 루트(`phases/`가 있는 폴더)에서 실행한다:
   `python3 <harness 스킬 디렉토리>/scripts/execute.py <task-name>`
-- step마다 `claude -p --dangerously-skip-permissions`를 실행하고, 브랜치 `feat-<task-name>`에 step별로 커밋한다.
+- step마다 `claude -p --dangerously-skip-permissions`(`HARNESS_AGENT=codex`면 `codex exec --dangerously-bypass-approvals-and-sandbox --json`)를 실행하고, 브랜치 `feat-<task-name>`에 step별로 커밋한다.
+- 가드레일로 루트의 `CLAUDE.md`·`AGENTS.md`(심링크면 한 번)와 `docs/*.md`를 매 step 프롬프트에 넣는다.
 - git 저장소에 커밋이 하나 이상 있어야 한다 (SKILL.md 0단계 5번이 준비한다).
 - 테스트: `cd skills/harness/scripts && uvx pytest -q test_execute.py`
-- 의존: `git`, `claude`, Python 3
+- 의존: `git`, `claude` 또는 `codex`, Python 3
 
 ## 스킬: review
 
-- 프로젝트 루트의 `CLAUDE.md`, `docs/ARCHITECTURE.md`, `docs/ADR.md`를 기준으로 삼는다. harness 스킬의 부트스트랩으로 만든 문서 구성을 전제로 한다.
+- 프로젝트 루트의 `CLAUDE.md`(또는 `AGENTS.md`), `docs/ARCHITECTURE.md`, `docs/ADR.md`를 기준으로 삼는다. harness 스킬의 부트스트랩으로 만든 문서 구성을 전제로 한다.
 - 결과는 5개 항목(아키텍처·기술 스택·테스트·CRITICAL 규칙·빌드)의 ✅/❌ 표와 위반 시 수정 방안. 스크립트 없이 지침(SKILL.md)만으로 동작한다.
 - 일반적인 버그 탐색이나 보안 점검용이 아니다.
 
 ## 스킬: improve-token-efficiency
 
 - 원본: [jha0313/skills_repo](https://github.com/jha0313/skills_repo/tree/main/improve-token-efficiency) (MIT, 커밋 `7047d5e`)를 가져와 스크립트에 주석만 추가함 (동작 변경 없음)
+- Claude Code 세션 기록 전용이다. Codex는 아직 지원하지 않는다.
 - 결과는 실행한 폴더의 `./token-report/`(0600 권한, 새로 만들면 `.gitignore` 포함)에 쓴다. 세션 id·프로젝트 이름이 들어 있으니 공유에 주의.
 - 금액은 API 정가 환산 추정이며 구독 청구액이 아니다. 가격표: `skills/improve-token-efficiency/references/pricing.json`(90일 지나면 경고)
 - 테스트: `python3 -I skills/improve-token-efficiency/tests/run_tests.py`
@@ -69,7 +99,7 @@
 
 ### tdd-guard
 
-- 대상: Edit/Write로 쓰는 `.ts`, `.tsx`, `.js`, `.jsx` 파일
+- 대상: Edit/Write(Codex는 apply_patch)로 쓰는 `.ts`, `.tsx`, `.js`, `.jsx` 파일
 - 같은 폴더의 `<이름>.test.*`/`<이름>.spec.*`, `__tests__/<이름>.test.*`, `src/__tests__/<이름>.test.*`, `tests/<이름>.test.*`/`tests/<이름>.spec.*`(같은 폴더·부모 폴더·프로젝트 루트) 중 하나가 있어야 허용
 - 예외(항상 허용): 테스트 파일 자체(프로젝트 기준 경로에 `test`/`spec`이 단어로 있을 때: `foo.test.ts`, `test-utils.ts`, `setupTests.ts`, `__tests__/`, `tests/` 등. `inspect.ts`, `latest.ts`는 해당 없음), 설정·스타일·문서 파일(`.json`, `.css`, `.md`, `*.config.*` 등), `types/`, Next.js 프레임워크 파일(`page`, `layout`, `loading`, `error`, `not-found`)
 - 플러그인을 켠 모든 프로젝트에 적용된다. 테스트가 없는 기존 JS/TS 파일은 수정도 막힌다.
@@ -80,7 +110,8 @@
 
 - 대상: 모든 도구 호출 직전(PreToolUse `*`)
 - 세션 기록(`transcript_path`)의 응답 usage를 `message.id` 기준으로 중복 제거해 `input + cache_write + cache_read + output`을 합산한다.
-- 합계가 임계값의 1배·2배·3배…를 처음 넘을 때마다 `permissionDecision: "ask"`로 실행을 멈추고 확인을 요청한다. 같은 구간에서는 다시 묻지 않는다.
+- 합계가 임계값의 1배·2배·3배…를 처음 넘을 때마다 `permissionDecision: "ask"`로 실행을 멈추고 확인을 요청한다(Codex는 `"deny"` 1회). 같은 구간에서는 다시 묻지 않는다.
+- Codex는 rollout의 마지막 `token_count.info.total_token_usage.total_tokens`(세션 누적값)를 쓴다.
 - 임계값: `COST_GATE_TOKENS` 환경 변수 (기본 `5000000`, `0`이면 비활성). `settings.json`의 `env`에 넣으면 된다.
 - 상태: `${CLAUDE_PLUGIN_DATA:-$TMPDIR}/cost-gate/<session_id>`에 마지막으로 확인한 배수를 저장한다.
 - 한계: 서브에이전트 토큰(별도 기록 파일)은 세지 않는다. 확인 창에서 거절해도 해당 구간은 확인한 것으로 처리돼 다음 배수까지 다시 묻지 않는다. 도구를 쓰지 않는 응답만 이어지면 확인할 기회가 없다.
@@ -90,7 +121,7 @@
 ### audit-log
 
 - 대상: 모든 도구 호출 직후 (PostToolUse `*`는 `"ok": true`, PostToolUseFailure `*`는 `"ok": false` + `error`)
-- 기록: `~/.claude/audit.jsonl` (`GUARD_AUDIT_PATH`로 변경). 한 줄 형식:
+- 기록: `~/.claude/audit.jsonl`, Codex 세션(transcript가 `rollout-*.jsonl`)이면 `~/.codex/audit.jsonl` (`GUARD_AUDIT_PATH`로 변경). 한 줄 형식:
   `{"ts", "type": "tool", "session", "cwd", "tool", "tool_use_id", "args", "ok", "error"?}`
 - 가림 처리: `token`·`password`·`api_key`·`authorization` 등의 키 값, 문자열 속 `Bearer …`·`sk-…`·`ghp_…`·`AKIA…`·`XXX_KEY=…`. 500자가 넘는 문자열은 자른다.
 - 기록만 하고 막지 않는다. 기록이 실패해도 세션은 계속된다.

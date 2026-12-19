@@ -46,10 +46,36 @@ check "세션별 상태 분리" ask "$(run s2 "$T")"
   echo '{"type":"assistant","message":{"id":"x","model":"<synthetic>","usage":{"input_tokens":99999}}}'; } > "$WORK/t2.jsonl"
 check "깨진 줄/synthetic 무시" pass "$(run s3 "$WORK/t2.jsonl")"
 
+# 6-1) user 줄이 사이사이 섞여도 응답 토큰을 계속 누적한다 (700 + 700 = 1400 → 1배)
+{ line a 700 0 0 0; echo '{"type":"user"}'; line b 700 0 0 0; echo '{"type":"user"}'; } > "$WORK/t3.jsonl"
+check "user 줄이 섞여도 누적" ask "$(run s6 "$WORK/t3.jsonl")"
+
 # 7) 기록 파일이 없으면 통과
 check "기록 파일 없음" pass "$(run s4 "$WORK/none.jsonl")"
 
 # 8) COST_GATE_TOKENS=0 이면 꺼짐
 check "0이면 비활성" pass "$(COST_GATE_TOKENS=0 run s5 "$T")"
+
+# ── Codex: rollout의 token_count에 세션 누적값(total_token_usage.total_tokens)이 있다.
+#    Codex는 "ask"를 지원하지 않으므로(실패하면 도구가 그대로 실행됨) 구간마다 1회 "deny"한다.
+codex_line() { # total_tokens
+  printf '{"timestamp":"2026-12-19T15:25:29.872Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":%s,"cached_input_tokens":0,"output_tokens":0,"total_tokens":%s},"last_token_usage":{"input_tokens":1,"output_tokens":0,"total_tokens":1}}}}\n' "$1" "$1"
+}
+check_codex() { # name expected(deny|pass) actual
+  local got=pass
+  echo "$3" | grep -q '"permissionDecision": *"deny"' && got=deny
+  echo "$3" | grep -q '"permissionDecision": *"ask"' && got=ask
+  if [ "$got" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1 (expected $2, got $got)"; FAIL=1; fi
+}
+C="$WORK/rollout.jsonl"
+{ echo '{"type":"session_meta","payload":{"cwd":"/x"}}'
+  echo '{"type":"event_msg","payload":{"type":"token_count","info":null}}'
+  codex_line 400; codex_line 900; } > "$C"
+check_codex "codex: 누적값(마지막 total)이 임계값 미만" pass "$(run c1 "$C")"
+codex_line 1500 >> "$C"
+check_codex "codex: 임계값을 넘으면 deny(ask 아님)"     deny "$(run c1 "$C")"
+check_codex "codex: 같은 구간 재시도는 통과"            pass "$(run c1 "$C")"
+codex_line 2100 >> "$C"
+check_codex "codex: 다음 배수에서 다시 deny"            deny "$(run c1 "$C")"
 
 exit $FAIL
