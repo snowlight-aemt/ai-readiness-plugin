@@ -1,6 +1,6 @@
 {
   "name": "ai-readiness",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "저장소가 코딩 에이전트와 일할 준비가 됐는지 채점하는 /ai-readiness-cartography 스킬, 문서 기반으로 step을 설계·자동 실행하는 /harness 스킬, Harness 문서 기준으로 변경 사항을 검증하는 /review 스킬, 세션 기록으로 토큰·비용을 분석하는 /improve-token-efficiency 스킬, 테스트 없는 구현 코드 작성을 막는 TDD 가드 훅, 세션 토큰이 임계값을 넘으면 확인을 요청하는 Cost Gate 훅, 모든 도구 호출을 기록하는 Audit Log 훅, 루프·토큰 폭주를 감지해 멈추는 Threshold Guard 훅",
   "author": {
     "name": "snowlight-aemt"
