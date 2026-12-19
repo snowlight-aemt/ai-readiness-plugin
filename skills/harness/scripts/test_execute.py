@@ -458,6 +458,7 @@ class TestInvokeClaude:
         assert "-p" in cmd
         assert "--dangerously-skip-permissions" in cmd
         assert "--output-format" in cmd
+        assert cmd[cmd.index("--model") + 1] == "claude-sonnet-5-5"
         assert "PREAMBLE" in cmd[-1]
         assert "UI를 구현하세요" in cmd[-1]
 
@@ -491,6 +492,8 @@ class TestInvokeClaude:
         assert "--dangerously-bypass-approvals-and-sandbox" in cmd
         assert "--json" in cmd
         assert cmd[cmd.index("-C") + 1] == executor._root
+        assert cmd[cmd.index("-m") + 1] == "gpt-6.2-sol"
+        assert cmd[cmd.index("-c") + 1] == 'model_reasoning_effort="medium"'
         assert "PREAMBLE" in cmd[-1] and "UI를 구현하세요" in cmd[-1]
 
     @pytest.mark.parametrize("agent", ["claude", "codex"])

@@ -42,13 +42,17 @@ from typing import Optional
 ROOT = Path.cwd()
 
 # step을 실행할 헤드리스 에이전트 (--agent 옵션으로 선택)
-#   claude : -p 비대화형 1회 실행, 권한 확인 생략, 결과를 JSON으로
+#   claude : -p 비대화형 1회 실행, 권한 확인 생략, 결과를 JSON으로, 모델 Sonnet 5.5
 #   codex  : exec 비대화형 1회 실행, 승인·샌드박스 생략(claude의 --dangerously-skip-permissions에 해당),
-#            결과를 JSONL 이벤트로, -C로 작업 루트 지정
+#            결과를 JSONL 이벤트로, -C로 작업 루트 지정, 모델 GPT-6.2-Sol + 추론 강도 medium
+#            (codex exec에는 추론 강도 전용 플래그가 없어 -c 설정 덮어쓰기로 지정)
+# 모델을 고정해 실행하는 사람의 CLI 기본 설정과 무관하게 같은 모델로 step을 돌린다.
 # 프롬프트는 두 경우 모두 마지막 인자로 붙인다.
 AGENT_COMMANDS = {
-    "claude": lambda root: ["claude", "-p", "--dangerously-skip-permissions", "--output-format", "json"],
-    "codex": lambda root: ["codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--json", "-C", root],
+    "claude": lambda root: ["claude", "-p", "--dangerously-skip-permissions", "--output-format", "json",
+                            "--model", "claude-sonnet-5-5"],
+    "codex": lambda root: ["codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--json", "-C", root,
+                           "-m", "gpt-6.2-sol", "-c", 'model_reasoning_effort="medium"'],
 }
 # 루트 규칙 파일: Claude Code는 CLAUDE.md, Codex는 AGENTS.md를 읽는다. 있는 것을 모두 가드레일에 넣는다.
 RULE_FILES = ("CLAUDE.md", "AGENTS.md")

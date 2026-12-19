@@ -175,7 +175,7 @@ python3 {skill-dir}/scripts/execute.py {task-name} --push          # 실행 후 
 python3 {skill-dir}/scripts/execute.py {task-name} --agent codex   # step을 codex로 실행
 ```
 
-step을 실행할 에이전트는 `--agent` 옵션으로 고른다: `claude`(기본, `claude -p`) 또는 `codex`(`codex exec`). 지금 이 스킬을 쓰는 쪽이 Claude Code인지 Codex인지와 무관하다. 사용자가 에이전트를 지정했으면 그 값을 넘기고, 지정하지 않았으면 옵션을 생략한다(claude). 두 경우 모두 승인·권한 확인 없이 실행되므로(헤드리스라 답할 수 없음) 신뢰하는 프로젝트에서만 쓴다.
+step을 실행할 에이전트는 `--agent` 옵션으로 고른다: `claude`(기본, `claude -p`, 모델 Sonnet 5.5) 또는 `codex`(`codex exec`, 모델 GPT-6.2-Sol·추론 강도 medium). 모델은 execute.py에 고정돼 있어 실행하는 사람의 CLI 기본 설정과 무관하다. 지금 이 스킬을 쓰는 쪽이 Claude Code인지 Codex인지와 무관하다. 사용자가 에이전트를 지정했으면 그 값을 넘기고, 지정하지 않았으면 옵션을 생략한다(claude). 두 경우 모두 승인·권한 확인 없이 실행되므로(헤드리스라 답할 수 없음) 신뢰하는 프로젝트에서만 쓴다.
 
 execute.py가 자동으로 처리하는 것:
 
