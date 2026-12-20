@@ -237,15 +237,15 @@ class StepExecutor:
 
     # 모든 step 프롬프트 앞에 붙일 '가드레일' 텍스트.
     # 프로젝트 루트의 CLAUDE.md·AGENTS.md와 docs/*.md(이름순)를 섹션으로 이어 붙인다.
-    # 한 파일이 다른 파일을 가리키는 심링크면(예: CLAUDE.md -> AGENTS.md) 한 번만 넣는다.
+    # 두 파일의 내용이 같으면(SKILL 0단계가 같은 내용으로 만든 경우, 또는 심링크) 앞의 것만 한 번 넣는다.
     def _load_guardrails(self) -> str:
         sections = []
         seen = set()
         for name in RULE_FILES:
             rule = ROOT / name
-            if rule.exists() and rule.resolve() not in seen:
-                seen.add(rule.resolve())
-                sections.append(f"## 프로젝트 규칙 ({name})\n\n{rule.read_text()}")
+            if rule.exists() and (text := rule.read_text()) not in seen:
+                seen.add(text)
+                sections.append(f"## 프로젝트 규칙 ({name})\n\n{text}")
         docs_dir = ROOT / "docs"
         if docs_dir.is_dir():
             for doc in sorted(docs_dir.glob("*.md")):

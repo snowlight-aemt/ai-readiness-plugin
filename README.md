@@ -65,7 +65,7 @@ codex plugin add ai-readiness@ai-readiness-local
 - `execute.py`는 **실행한 폴더를 프로젝트 루트로** 쓴다. 프로젝트 루트(`phases/`가 있는 폴더)에서 실행한다:
   `python3 <harness 스킬 디렉토리>/scripts/execute.py <task-name> [--agent claude|codex]`
 - step마다 `claude -p --dangerously-skip-permissions --model claude-sonnet-5-5`(`--agent codex`면 `codex exec --dangerously-bypass-approvals-and-sandbox --json -m gpt-6.2-sol -c model_reasoning_effort="medium"`)를 실행하고, 브랜치 `feat-<task-name>`에 step별로 커밋한다.
-- 가드레일로 루트의 `CLAUDE.md`·`AGENTS.md`(심링크면 한 번)와 `docs/*.md`를 매 step 프롬프트에 넣는다.
+- 가드레일로 루트의 `CLAUDE.md`·`AGENTS.md`(내용이 같으면 한 번. SKILL 0단계가 둘 다 같은 내용의 실제 파일로 만들고, 실행 전 점검에서 `CLAUDE.md` 기준으로 맞춘다)와 `docs/*.md`를 매 step 프롬프트에 넣는다.
 - git 저장소에 커밋이 하나 이상 있어야 한다 (SKILL.md 0단계 5번이 준비한다).
 - 테스트: `cd skills/harness/scripts && uvx pytest -q test_execute.py`
 - 의존: `git`, `claude` 또는 `codex`, Python 3

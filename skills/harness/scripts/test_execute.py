@@ -194,6 +194,14 @@ class TestLoadGuardrails:
             result = executor._load_guardrails()
         assert result.count("rule one") == 1
 
+    def test_identical_rule_files_loaded_once(self, executor, tmp_project):
+        # SKILL 0단계는 CLAUDE.md·AGENTS.md를 같은 내용의 실제 파일로 둔다 → 한 번만 넣는다
+        (tmp_project / "AGENTS.md").write_text((tmp_project / "CLAUDE.md").read_text())
+        with patch.object(ex, "ROOT", tmp_project):
+            result = executor._load_guardrails()
+        assert result.count("rule one") == 1
+        assert "프로젝트 규칙 (CLAUDE.md)" in result
+
     def test_no_docs_dir(self, executor, tmp_project):
         import shutil
         shutil.rmtree(tmp_project / "docs")

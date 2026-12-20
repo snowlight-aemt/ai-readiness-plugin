@@ -16,10 +16,14 @@ A로 가기 전에 프로젝트 루트의 `docs/`를 확인한다. `docs/`가 �
 1. 이 스킬 디렉토리의 `templates/docs/`에서 **없는 파일만** `docs/`로 복사한다. 이미 있는 파일은 절대 덮어쓰지 않는다. `UI_GUIDE.md`는 선택 문서다. UI가 있는 프로젝트일 때만 사용자에게 확인한 뒤 복사하고, 없어도 부트스트랩 완료 조건에 영향이 없다.
 2. `[[TODO: ...]]` 자리표시자는 임의로 채우지 않는다. `PRD.md` → `ADR.md` → `ARCHITECTURE.md` → `UI_GUIDE.md`(있는 경우만) 순서로 사용자에게 질문하고, 답을 받아 채운다. 템플릿의 `예: ...` 값은 제안으로만 제시한다. 채울 때는 `[[TODO:`와 `]]` 표시까지 지우고 답으로 바꾼다.
 3. 다 채운 뒤 `grep -n "\[\[TODO" docs/*.md`를 실행해 결과가 비어 있는지 확인한다. 이유: execute.py가 `docs/*.md` 전문을 매 step 가드레일로 주입하므로, 빈칸이 그대로 규칙이 된다. 중괄호 `{...}`로 검사하지 마라. 이유: JSX(`={false}`)나 TypeScript 타입 같은 코드 예시에도 걸려 빈칸과 구별되지 않는다.
-4. 프로젝트 루트에 `CLAUDE.md`도 `AGENTS.md`도 없으면, 이 스킬 디렉토리의 `templates/CLAUDE.template.md`를 루트에 복사하고 채운다. 파일 이름은 지금 쓰는 에이전트에 맞춘다: Claude Code면 `CLAUDE.md`, Codex면 `AGENTS.md`. 둘 중 하나라도 있으면 덮어쓰지 않는다. 템플릿 파일 자체의 이름을 `CLAUDE.md`·`AGENTS.md`로 바꾸지 마라. 이유: 에이전트는 하위 폴더의 `CLAUDE.md`·`AGENTS.md`도 지시문으로 자동 로드하므로, 템플릿의 예시 규칙이 실제 규칙처럼 읽힌다.
+4. 프로젝트 루트에 `CLAUDE.md`와 `AGENTS.md`를 **둘 다 실제 파일로, 같은 내용으로** 둔다. 지금 쓰는 에이전트가 Claude Code든 Codex든 같다. 이유: Claude Code는 `CLAUDE.md`만, Codex는 `AGENTS.md`만 자동으로 읽으므로, 한쪽만 있으면 다른 에이전트로 이어서 작업할 때 규칙이 빠진다. 심링크는 쓰지 않는다. 이유: Windows 등 심링크를 지원하지 않는 환경에서는 경로만 적힌 텍스트 파일로 체크아웃된다.
+   - 둘 다 없으면: 이 스킬 디렉토리의 `templates/AGENTS.template.md`를 루트에 `CLAUDE.md`로 복사해 채운 뒤, 다 채운 `CLAUDE.md`를 `AGENTS.md`로 복사한다.
+   - 하나만 있으면: 있는 파일을 그대로 두고, 그 내용을 없는 쪽 이름으로 복사한다.
+   - 둘 다 있으면: 여기서는 건드리지 않는다. 두 파일의 내용 일치는 E단계 실행 전 점검에서 맞춘다.
+   - 템플릿 파일 자체의 이름을 `CLAUDE.md`·`AGENTS.md`로 바꾸지 마라. 이유: 에이전트는 하위 폴더의 `CLAUDE.md`·`AGENTS.md`도 지시문으로 자동 로드하므로, 템플릿의 예시 규칙이 실제 규칙처럼 읽힌다.
    - 기술 스택·아키텍처 규칙은 먼저 채운 `ADR.md`·`ARCHITECTURE.md`에서 가져오고, 문서에 없는 내용만 사용자에게 질문한다. `CRITICAL:` 규칙은 어기면 설계가 무너지는 것만 고른다.
    - `명령어`는 `package.json`의 scripts 등 실제 명령과 맞춘다.
-   - 다 채운 뒤 `grep -n "\[\[TODO" CLAUDE.md AGENTS.md`(있는 파일만)의 결과가 비어 있는지 확인한다.
+   - 다 채운 뒤 `grep -n "\[\[TODO" CLAUDE.md AGENTS.md`의 결과가 비어 있는지, `cmp CLAUDE.md AGENTS.md`가 아무것도 출력하지 않는지(두 파일이 같은지) 확인한다.
    - 이유: execute.py는 루트의 `CLAUDE.md`·`AGENTS.md`를 docs와 함께 매 step 가드레일로 주입하고, step 검증 절차가 루트 규칙 파일의 CRITICAL 규칙을 확인한다. `docs/` 안에 두면 이 경로로 읽히지 않는다.
 5. git 저장소를 준비한다. 프로젝트 루트에서 `git rev-parse --verify HEAD`가 실패하면(git 저장소가 아니거나 커밋이 하나도 없으면) 아래를 진행한다.
    - git 저장소가 아니면 `git init`을 한다.
@@ -162,6 +166,7 @@ execute.py를 실행하기 직전에, 최종 `phases/{task-name}/step{N}.md`와 
 3. **기술 스택** — step이 설치하거나 사용하는 라이브러리·도구가 ADR에 있는 것인가?
 4. **UI** (UI_GUIDE가 있을 때) — step의 색상, 문구, 버튼 라벨, 컴포넌트 지시가 UI_GUIDE와 같은가?
 5. **남은 표현** — 범위를 바꿨다면 뺀 기능의 키워드(함수명, 필드명, 버튼 라벨 등)로 `grep -rn "<키워드>" docs phases/{task-name}`를 실행해, 의도하지 않은 곳에 남아 있지 않은지 확인한다.
+6. **루트 규칙 파일** — `cmp CLAUDE.md AGENTS.md`로 두 파일이 같은지 확인한다. 다르면 (또는 `AGENTS.md`가 없으면) `CLAUDE.md`를 기준으로 `cp CLAUDE.md AGENTS.md`로 덮어쓴다. 이 항목은 사용자에게 묻지 않고 맞춘 뒤, 덮어썼다면 보고에 포함한다. `CLAUDE.md`가 없고 `AGENTS.md`만 있으면 0단계 4번대로 `AGENTS.md`를 `CLAUDE.md`로 복사한다. 이유: 두 파일은 같은 규칙의 두 이름이다. 각 에이전트는 자기 파일만 읽으므로, 내용이 다르면 실행 에이전트(`--agent`)에 따라 다른 규칙으로 step이 돌아간다.
 
 어긋난 곳을 찾으면 docs와 step 중 어느 쪽이 최종 결정인지 사용자에게 확인한 뒤 다른 쪽을 맞춘다. 무엇을 고쳤는지 보고하고 나서 실행한다.
 
