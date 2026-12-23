@@ -11,14 +11,15 @@ Usage (프로젝트 루트에서 실행):
 #   main() → StepExecutor(phase_dir).run()
 #     1) _print_header()       : 실행 정보 출력
 #     2) _check_blockers()     : 직전에 error/blocked로 멈춘 step이 있으면 즉시 종료 (사람이 고친 뒤 재실행)
-#     3) _checkout_branch()    : feat-<phase> 브랜치로 이동 (없으면 생성)
+#     3) _check_clean_tree()   : 커밋하지 않은 사용자 변경이 있으면 즉시 종료 (step 커밋에 섞이지 않게)
+#        _checkout_branch()    : feat-<phase> 브랜치로 이동 (없으면 생성)
 #     4) _load_guardrails()    : CLAUDE.md·AGENTS.md + docs/*.md 를 읽어 모든 프롬프트 앞에 붙일 규칙 텍스트 생성
 #     5) _ensure_created_at()  : phase index.json에 created_at 기록 (최초 1회)
 #     6) _execute_all_steps()  : status가 pending인 step을 하나씩 꺼내 _execute_single_step() 반복
 #          └ 각 step: 프롬프트 조립 → 헤드리스 에이전트(claude 또는 codex) 실행 → 에이전트가 갱신한 index.json의 status 확인
 #               completed → 커밋 후 다음 step
 #               blocked   → 종료 코드 2 (사용자 개입 필요)
-#               그 외      → 에러 메시지를 다음 프롬프트에 넣어 재시도 (최대 MAX_RETRIES회), 끝내 실패하면 종료 코드 1
+#               그 외·시간 초과 → 에러 메시지를 다음 프롬프트에 넣어 재시도 (최대 MAX_RETRIES회), 끝내 실패하면 종료 코드 1
 #     7) _finalize()           : phase 완료 시각 기록, 마무리 커밋, (--push면) 원격으로 push
 #
 # 상태 저장소 (모두 JSON 파일, claude와 이 스크립트가 함께 읽고 씀)
@@ -56,6 +57,8 @@ AGENT_COMMANDS = {
 }
 # 루트 규칙 파일: Claude Code는 CLAUDE.md, Codex는 AGENTS.md를 읽는다. 있는 것을 모두 가드레일에 넣는다.
 RULE_FILES = ("CLAUDE.md", "AGENTS.md")
+# 위험한 파일 검사(같은 플러그인의 훅). 이 스크립트의 커밋·push는 훅을 지나지 않으므로 직접 부른다.
+SECRET_GUARD = Path(__file__).resolve().parents[3] / "hooks" / "secret_guard.py"
 
 
 # stderr에 회전 아이콘과 경과 초를 표시하는 컨텍스트 매니저.
@@ -98,6 +101,7 @@ class StepExecutor:
     # CHORE_MSG   : step 산출물(output.json, index.json) 커밋 메시지 형식
     # TZ          : 타임스탬프 기준 시간대 (KST, UTC+9)
     MAX_RETRIES = 3
+    TIMEOUT = 1800  # step 하나를 한 번 실행하는 제한 시간(초)
     FEAT_MSG = "feat({phase}): step {num} — {name}"
     CHORE_MSG = "chore({phase}): step {num} output"
     TZ = timezone(timedelta(hours=9))
@@ -132,6 +136,7 @@ class StepExecutor:
     def run(self):
         self._print_header()
         self._check_blockers()
+        self._check_clean_tree()
         self._checkout_branch()
         guardrails = self._load_guardrails()
         self._ensure_created_at()
@@ -158,6 +163,27 @@ class StepExecutor:
     def _run_git(self, *args) -> subprocess.CompletedProcess:
         cmd = ["git"] + list(args)
         return subprocess.run(cmd, cwd=self._root, capture_output=True, text=True)
+
+    # step 커밋은 'git add -A'를 쓰므로, 시작 전에 있던 사용자의 변경까지 섞여 들어간다. 있으면 시작하지 않는다.
+    # phases/는 제외한다: 새로 만든 step 파일과, 복구하려고 status를 pending으로 되돌린 index.json은 정상이다.
+    def _check_clean_tree(self):
+        r = self._run_git("-c", "core.quotePath=false", "status", "--porcelain", "--", ".", ":(exclude)phases")
+        if r.stdout.strip():
+            print(f"\n  ERROR: 커밋하지 않은 변경이 있어 시작하지 않습니다.")
+            print(r.stdout.rstrip())
+            print(f"  Hint: commit하거나 stash한 후 다시 시도하세요.")
+            sys.exit(1)
+
+    def _stop_if_dangerous(self, action: str):
+        """action: 'commit' | 'push'. 위험한 파일(.env* 등)이 들어가면 종료한다."""
+        if not SECRET_GUARD.exists():  # 스킬 폴더만 따로 복사해 쓰는 경우
+            return
+        r = subprocess.run([sys.executable, str(SECRET_GUARD), "--check", action],
+                           cwd=self._root, capture_output=True, text=True)
+        if r.returncode != 0:
+            print(f"\n  ERROR: 위험한 파일이 있어 {action}을(를) 중단합니다.")
+            print((r.stdout or r.stderr).rstrip())
+            sys.exit(1)
 
     def _checkout_branch(self):
         # 브랜치 이름 규칙: feat-<phase 이름>
@@ -195,6 +221,7 @@ class StepExecutor:
         index_rel = f"phases/{self._phase_dir_name}/index.json"
 
         self._run_git("add", "-A")
+        self._stop_if_dangerous("commit")
         self._run_git("reset", "HEAD", "--", output_rel)
         self._run_git("reset", "HEAD", "--", index_rel)
 
@@ -300,7 +327,7 @@ class StepExecutor:
     # --- 에이전트 호출 ---
 
     # step<N>.md를 preamble 뒤에 붙여 헤드리스 에이전트를 실행한다. (명령은 AGENT_COMMANDS 참고)
-    #   timeout=1800                   : 30분 초과 시 TimeoutExpired 예외
+    #   TIMEOUT 초과 시 그때까지의 출력을 저장하고 TimeoutExpired를 다시 던진다 (exitCode는 null)
     # 실행 결과는 step<N>-output.json에 저장한다. (성공 여부 판단은 반환값이 아니라 index.json으로 한다)
     def _invoke_agent(self, step: dict, preamble: str) -> dict:
         step_num, step_name = step["step"], step["name"]
@@ -311,13 +338,21 @@ class StepExecutor:
             sys.exit(1)
 
         prompt = preamble + step_file.read_text()
-        result = subprocess.run(
-            AGENT_COMMANDS[self._agent](self._root) + [prompt],
-            # stdin=DEVNULL: codex exec는 stdin이 TTY가 아니면 추가 입력을 기다리며 멈춘다. 프롬프트는 인자로 넘긴다.
-            cwd=self._root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1800,
-        )
+        timeout_error = None
+        try:
+            result = subprocess.run(
+                AGENT_COMMANDS[self._agent](self._root) + [prompt],
+                # stdin=DEVNULL: codex exec는 stdin이 TTY가 아니면 추가 입력을 기다리며 멈춘다. 프롬프트는 인자로 넘긴다.
+                cwd=self._root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=self.TIMEOUT,
+            )
+        except subprocess.TimeoutExpired as e:
+            timeout_error = e
+            # text=True여도 예외에 든 출력은 bytes이거나 None일 수 있다
+            stdout, stderr = (o.decode("utf-8", "replace") if isinstance(o, bytes) else o or ""
+                              for o in (e.stdout, e.stderr))
+            result = subprocess.CompletedProcess(e.cmd, None, stdout, stderr)
 
-        if result.returncode != 0:
+        if result.returncode:
             print(f"\n  WARN: {self._agent}가 비정상 종료됨 (code {result.returncode})")
             if result.stderr:
                 print(f"  stderr: {result.stderr[:500]}")
@@ -331,6 +366,8 @@ class StepExecutor:
         with open(out_path, "w") as f:
             json.dump(output, f, indent=2, ensure_ascii=False)
 
+        if timeout_error:
+            raise timeout_error
         return output
 
     # --- 헤더 & 검증 ---
@@ -389,14 +426,25 @@ class StepExecutor:
                 tag += f" [retry {attempt}/{self.MAX_RETRIES}]"
 
             # 에이전트 실행 (실행 중에는 진행 표시기가 돈다)
+            timed_out = False
             with progress_indicator(tag) as pi:
-                self._invoke_agent(step, preamble)
+                try:
+                    self._invoke_agent(step, preamble)
+                except subprocess.TimeoutExpired:
+                    timed_out = True
             elapsed = int(pi.elapsed)  # elapsed는 with 종료(finally) 시점에 채워진다
 
             # 에이전트가 갱신했을 index.json을 다시 읽어 이번 step의 status를 확인한다
             index = self._read_json(self._index_file)
             status = next((s.get("status", "pending") for s in index["steps"] if s["step"] == step_num), "pending")
             ts = self._stamp()
+
+            # 시간 초과: completed라고 적었어도 검증이나 커밋 도중에 끊겼을 수 있으므로 실패로 본다 (blocked는 유지)
+            if timed_out and status != "blocked":
+                status = "error"
+                for s in index["steps"]:
+                    if s["step"] == step_num:
+                        s["error_message"] = f"제한 시간 {self.TIMEOUT}초를 넘겨 중단됨"
 
             # 결과 1) completed: 완료 시각 기록 → 커밋 → True 반환
             if status == "completed":
@@ -420,7 +468,7 @@ class StepExecutor:
                 self._update_top_index("blocked")
                 sys.exit(2)
 
-            # 결과 3) 그 외(error 또는 status 미갱신): 에러 메시지를 꺼낸다
+            # 결과 3) 그 외(error, 시간 초과 또는 status 미갱신): 에러 메시지를 꺼낸다
             err_msg = next(
                 (s.get("error_message", "Step did not update status") for s in index["steps"] if s["step"] == step_num),
                 "Step did not update status",
@@ -479,6 +527,7 @@ class StepExecutor:
         self._update_top_index("completed")
 
         self._run_git("add", "-A")
+        self._stop_if_dangerous("commit")
         if self._run_git("diff", "--cached", "--quiet").returncode != 0:
             msg = f"chore({self._phase_name}): mark phase completed"
             r = self._run_git("commit", "-m", msg)
@@ -486,6 +535,7 @@ class StepExecutor:
                 print(f"  ✓ {msg}")
 
         if self._auto_push:
+            self._stop_if_dangerous("push")
             branch = f"feat-{self._phase_name}"
             r = self._run_git("push", "-u", "origin", branch)
             if r.returncode != 0:

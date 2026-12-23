@@ -14,6 +14,7 @@
 | `hooks/cost-gate.sh` | 세션 누적 토큰이 임계값(기본 5M)의 배수를 넘을 때마다 도구 실행을 멈추고 계속할지 확인 요청 (Codex는 1회 차단) |
 | `hooks/audit_log.py` | 모든 도구 호출(성공·실패)을 `~/.claude/audit.jsonl`(Codex는 `~/.codex/audit.jsonl`)에 JSON 한 줄씩 기록 (민감값 가림) |
 | `hooks/threshold_guard.py` | 분당 도구 호출(루프)·분당 토큰(폭주)이 임계값을 넘으면 작업을 멈추고 audit log에 경보 기록 |
+| `hooks/secret_guard.py` | `.env*`·개인 키 같은 위험한 파일의 접근과, 그 파일이 든 커밋·push를 차단 |
 | `hooks/readiness-report.sh` | **비활성** (v1.3.0에서 `hooks.json` 등록 해제). `git commit` 직전에 cartography 스킬을 헤드리스로 실행해 `report/readiness-<날짜>.html`을 커밋에 포함하던 훅 |
 
 ## 설치
@@ -66,7 +67,9 @@ codex plugin add ai-readiness@ai-readiness-local
   `python3 <harness 스킬 디렉토리>/scripts/execute.py <task-name> [--agent claude|codex]`
 - step마다 `claude -p --dangerously-skip-permissions --model claude-sonnet-5-5`(`--agent codex`면 `codex exec --dangerously-bypass-approvals-and-sandbox --json -m gpt-6.2-sol -c model_reasoning_effort="medium"`)를 실행하고, 브랜치 `feat-<task-name>`에 step별로 커밋한다.
 - 가드레일로 루트의 `CLAUDE.md`·`AGENTS.md`(내용이 같으면 한 번. SKILL 0단계가 둘 다 같은 내용의 실제 파일로 만들고, 실행 전 점검에서 `CLAUDE.md` 기준으로 맞춘다)와 `docs/*.md`를 매 step 프롬프트에 넣는다.
-- git 저장소에 커밋이 하나 이상 있어야 한다 (SKILL.md 0단계 5번이 준비한다).
+- git 저장소에 커밋이 하나 이상 있어야 한다 (SKILL.md 0단계 5번이 준비한다). `phases/` 밖에 커밋하지 않은 변경이 있으면 시작하지 않는다.
+- step 실행이 30분을 넘기면 실패로 기록하고 재시도한다(최대 3회). 그때까지의 출력은 `step<N>-output.json`에 `exitCode: null`로 남는다. 에이전트가 띄운 하위 프로세스(개발 서버 등)는 남아 있을 수 있다.
+- 커밋·push 전에 `hooks/secret_guard.py --check`로 위험한 파일을 검사하고, 있으면 중단한다.
 - 테스트: `cd skills/harness/scripts && uvx pytest -q test_execute.py`
 - 의존: `git`, `claude` 또는 `codex`, Python 3
 
@@ -105,6 +108,17 @@ codex plugin add ai-readiness@ai-readiness-local
 - 플러그인을 켠 모든 프로젝트에 적용된다. 테스트가 없는 기존 JS/TS 파일은 수정도 막힌다.
 - 의존: `jq`
 - 테스트: `bash hooks/tests/tdd-guard.test.sh`
+
+### secret-guard
+
+- 대상: Read·Edit·Write·NotebookEdit·Grep·Bash·Monitor(Codex는 Bash·apply_patch) 실행 직전
+- 위험한 파일: `.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` 등 SSH 개인 키, `credentials.json`, `.aws/credentials`, `.netrc`, `.pgpass`. `.example`·`.sample`·`.template`·`.dist`로 끝나면 허용
+- 접근: 파일 경로나 셸 명령에 위험한 파일 이름이 나오면 차단. 내용을 읽지 않는 `git rm --cached`·`git restore --staged`·`git check-ignore`와 `--exclude=` 옵션은 허용
+- 커밋: 스테이징된 파일(`-a`면 수정된 파일, 같은 명령에 `git add`가 있으면 새 파일까지)에 있으면 차단. 추적에서 빼는 커밋은 허용
+- push: 아직 원격에 없는 커밋에 있으면 차단. 나중 커밋에서 지웠어도 이력에 남으므로 차단한다.
+- 한계: 파일 **이름**만 본다. 다른 이름의 파일이나 로그에 복사된 키 값, 셸 변수·와일드카드로 이름을 숨긴 명령, 위험한 파일을 스스로 읽는 프로그램(`npm run dev` 등)은 막지 못한다. 이름만 언급하는 명령(커밋 메시지의 `.env` 등)도 막힌다. 사용자가 터미널에서 직접 하는 git 명령에는 적용되지 않는다.
+- 테스트: `python3 -m unittest discover -s hooks/tests -p 'test_*.py'`
+- 의존: Python 3, `git`
 
 ### cost-gate
 

@@ -184,10 +184,12 @@ step을 실행할 에이전트는 `--agent` 옵션으로 고른다: `claude`(기
 
 execute.py가 자동으로 처리하는 것:
 
+- 시작 전 확인 — `phases/` 밖에 커밋하지 않은 변경이 있으면 시작하지 않는다. 이유: step 커밋이 `git add -A`를 써서 사용자의 변경까지 섞인다. 사용자에게 알리고, 임의로 커밋하거나 stash하지 않는다.
+- 위험한 파일 차단 — `.env*`, 개인 키 등이 커밋·push에 들어가면 중단한다(플러그인의 secret-guard와 같은 검사)
 - `feat-{task-name}` 브랜치 생성/checkout
 - 가드레일 주입 — CLAUDE.md·AGENTS.md + docs/*.md 내용을 매 step 프롬프트에 포함
 - 컨텍스트 누적 — 완료된 step의 summary를 다음 step 프롬프트에 전달
-- 자가 교정 — 실패 시 최대 3회 재시도하며, 이전 에러 메시지를 프롬프트에 피드백
+- 자가 교정 — 실패 시 최대 3회 재시도하며, 이전 에러 메시지를 프롬프트에 피드백. 한 번에 30분을 넘기면 실패로 보고 재시도한다
 - 2단계 커밋 — 코드 변경(`feat`)과 메타데이터(`chore`)를 분리 커밋
 - 타임스탬프 — started_at, completed_at, failed_at, blocked_at 자동 기록
 

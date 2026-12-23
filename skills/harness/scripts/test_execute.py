@@ -598,6 +598,131 @@ class TestExecuteSingleStepElapsed:
 
 
 # ---------------------------------------------------------------------------
+# 시간 초과
+# ---------------------------------------------------------------------------
+
+class TestTimeout:
+    STEP = {"step": 2, "name": "ui", "status": "pending"}
+
+    def _run(self, executor, side_effect):
+        with patch("subprocess.run", side_effect=side_effect) as mock_run, \
+             patch.object(executor, "_commit_step"):
+            try:
+                return executor._execute_single_step(self.STEP, "guardrails"), mock_run
+            except SystemExit as e:
+                return e.code, mock_run
+
+    def _step(self, executor):
+        return json.loads(executor._index_file.read_text())["steps"][2]
+
+    def _set_step(self, executor, **fields):
+        index = json.loads(executor._index_file.read_text())
+        index["steps"][2].update(fields)
+        executor._index_file.write_text(json.dumps(index))
+
+    def test_retries_with_timeout_message_then_completes(self, executor):
+        prompts = []
+        def fake_run(cmd, **kwargs):
+            prompts.append(cmd[-1])
+            if len(prompts) == 1:
+                raise subprocess.TimeoutExpired(cmd, 1800, output=b"partial")
+            self._set_step(executor, status="completed", summary="done")
+            return MagicMock(returncode=0, stdout="{}", stderr="")
+        result, _ = self._run(executor, fake_run)
+        assert result is True
+        assert "1800초" in prompts[1]
+
+    def test_records_error_after_max_retries(self, executor, top_index):
+        result, mock_run = self._run(executor, subprocess.TimeoutExpired("claude", 1800))
+        assert result == 1
+        assert mock_run.call_count == ex.StepExecutor.MAX_RETRIES
+        assert self._step(executor)["status"] == "error"
+        assert "1800초" in self._step(executor)["error_message"]
+        assert json.loads(top_index.read_text())["phases"][0]["status"] == "error"
+
+    def test_saves_partial_output(self, executor):
+        # text=True여도 TimeoutExpired의 출력은 bytes로 올 수 있다
+        self._run(executor, subprocess.TimeoutExpired("claude", 1800, output="한글".encode(), stderr=None))
+        saved = json.loads((executor._phase_dir / "step2-output.json").read_text())
+        assert saved["exitCode"] is None
+        assert saved["stdout"] == "한글"
+
+    def test_completed_status_is_not_trusted_on_timeout(self, executor):
+        def fake_run(cmd, **kwargs):
+            self._set_step(executor, status="completed", summary="done")
+            raise subprocess.TimeoutExpired(cmd, 1800)
+        result, _ = self._run(executor, fake_run)
+        assert result == 1
+        assert self._step(executor)["status"] == "error"
+
+    def test_blocked_status_is_kept_on_timeout(self, executor, top_index):
+        def fake_run(cmd, **kwargs):
+            self._set_step(executor, status="blocked", blocked_reason="키 필요")
+            raise subprocess.TimeoutExpired(cmd, 1800)
+        result, mock_run = self._run(executor, fake_run)
+        assert result == 2
+        assert mock_run.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# 실제 git 저장소: 시작 전 변경 확인, 위험한 파일 커밋 차단
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def git_project(executor, tmp_project):
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=tmp_project, check=True, capture_output=True, text=True).stdout
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@example.test")
+    git("config", "user.name", "t")
+    git("add", "-A")
+    git("commit", "-qm", "init")
+    return git
+
+
+class TestCheckCleanTree:
+    def test_clean_tree_passes(self, executor, git_project):
+        executor._check_clean_tree()
+
+    @pytest.mark.parametrize("name", ["CLAUDE.md", "새 파일.txt"])
+    def test_user_changes_exit_before_branch_change(self, executor, git_project, tmp_project, capsys, name):
+        (tmp_project / name).write_text("작업 중")
+        # 확인이 빠져도 실제 에이전트가 실행되지 않게 막아 둔다
+        with patch.object(executor, "_execute_all_steps"), pytest.raises(SystemExit) as e:
+            executor.run()
+        assert e.value.code == 1
+        assert name in capsys.readouterr().out
+        assert git_project("branch", "--show-current").strip() == "main"
+        assert (tmp_project / name).read_text() == "작업 중"
+
+    def test_changes_under_phases_are_allowed(self, executor, git_project, phase_dir):
+        # 새 step 파일을 만들었거나, 복구하려고 status를 pending으로 되돌린 경우
+        (phase_dir / "step2.md").write_text("수정한 지시")
+        executor._check_clean_tree()
+
+
+class TestDangerousFiles:
+    def test_step_commit_stops(self, executor, git_project, tmp_project, capsys):
+        (tmp_project / ".env").write_text("SECRET=1")
+        with pytest.raises(SystemExit) as e:
+            executor._commit_step(2, "ui")
+        assert e.value.code == 1
+        assert ".env" in capsys.readouterr().out
+        assert git_project("log", "--format=%s").strip() == "init"
+
+    def test_push_stops(self, executor, git_project, tmp_project):
+        (tmp_project / ".env").write_text("SECRET=1")
+        git_project("add", "-A")
+        git_project("commit", "-qm", "leak")
+        executor._auto_push = True
+        with patch.object(executor, "_run_git", wraps=executor._run_git) as run_git, \
+             pytest.raises(SystemExit) as e:
+            executor._finalize()
+        assert e.value.code == 1
+        assert all(c.args[0] != "push" for c in run_git.call_args_list)
+
+
+# ---------------------------------------------------------------------------
 # main() CLI 파싱 (mocked)
 # ---------------------------------------------------------------------------
 

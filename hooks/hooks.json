@@ -1,7 +1,17 @@
 {
-  "description": "Edit/Write(Codex는 apply_patch) 시 테스트 파일이 없는 구현 코드 작성을 차단한다 (TDD 가드). 세션 누적 토큰이 임계값의 배수를 넘을 때마다 도구 실행 전에 확인을 요청한다(Codex는 1회 차단) (Cost Gate). 모든 도구 호출을 ~/.claude/audit.jsonl(Codex는 ~/.codex/audit.jsonl)에 한 줄씩 기록한다 (Audit Log). 분당 도구 호출·분당 토큰이 임계값을 넘으면 작업을 멈춘다 (Threshold Guard)",
+  "description": "Edit/Write(Codex는 apply_patch) 시 테스트 파일이 없는 구현 코드 작성을 차단한다 (TDD 가드). 세션 누적 토큰이 임계값의 배수를 넘을 때마다 도구 실행 전에 확인을 요청한다(Codex는 1회 차단) (Cost Gate). 모든 도구 호출을 ~/.claude/audit.jsonl(Codex는 ~/.codex/audit.jsonl)에 한 줄씩 기록한다 (Audit Log). 분당 도구 호출·분당 토큰이 임계값을 넘으면 작업을 멈춘다 (Threshold Guard). .env*·개인 키 같은 위험한 파일의 접근·커밋·push를 막는다 (Secret Guard)",
   "hooks": {
     "PreToolUse": [
+      {
+        "matcher": "Read|Edit|Write|NotebookEdit|Grep|Bash|Monitor|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/secret_guard.py\"",
+            "timeout": 30
+          }
+        ]
+      },
       {
         "matcher": "Edit|Write|apply_patch",
         "hooks": [
