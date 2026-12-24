@@ -9,6 +9,7 @@
 | `skills/ai-readiness-cartography/` | 100점(7개 카테고리) 채점 + 근거 JSON + 한 장짜리 HTML 대시보드. 호출: `/ai-readiness:ai-readiness-cartography` |
 | `skills/harness/` | 문서(PRD·ADR·ARCHITECTURE) 부트스트랩 → step 설계 → `phases/` 생성 → `execute.py`로 step별 헤드리스 실행·자가 교정·커밋. 호출: `/ai-readiness:harness` |
 | `skills/review/` | Harness 문서(CLAUDE.md·ARCHITECTURE.md·ADR.md) 기준으로 변경 사항이 아키텍처·기술 스택·테스트·CRITICAL 규칙·빌드를 지키는지 체크리스트 표로 보고. 호출: `/ai-readiness:review` |
+| `skills/review-code/` + `agents/` | 변경 사항을 correctness·security·conventions 리뷰어 3개로 병렬 리뷰하고, 검증한 지적을 PR 인라인 코멘트로 게시. 호출: `/ai-readiness:review-code` |
 | `skills/improve-token-efficiency/` | 이 프로젝트의 Claude Code 세션 기록(`~/.claude/projects`)으로 토큰·API 정가 환산 금액·캐시 적중률·어림 점수를 세고 HTML 보고서 생성. 호출: `/ai-readiness:improve-token-efficiency` |
 | `hooks/tdd-guard.sh` | Edit/Write(Codex는 apply_patch)로 JS/TS 구현 파일을 쓰기 전에 테스트 파일이 있는지 확인하고, 없으면 차단 |
 | `hooks/cost-gate.sh` | 세션 누적 토큰이 임계값(기본 5M)의 배수를 넘을 때마다 도구 실행을 멈추고 계속할지 확인 요청 (Codex는 1회 차단) |
@@ -51,6 +52,7 @@ codex plugin add ai-readiness@ai-readiness-local
 | audit-log | 실패 호출은 `PostToolUseFailure`로 `ok: false` | 실패 이벤트가 없어 성공·실패를 구분하지 못한다(`ok`는 `tool_response`로만 판정). 기본 경로 `~/.codex/audit.jsonl` |
 | threshold-guard | 새 토큰 = `input + cache_write + output` | rollout의 `token_count.last_token_usage`로 `input - cached_input + output` |
 | harness | 호스트와 무관하게 `--agent claude`(기본, `claude -p`, Sonnet 5.5) | `--agent codex`이면 `codex exec`(GPT-6.2-Sol, 추론 강도 medium). 루트 규칙 파일로 `AGENTS.md`도 읽는다 |
+| review-code | 지원 | **미지원** (리뷰어가 Claude Code 플러그인 에이전트다) |
 | improve-token-efficiency | 지원 | **미지원** (Codex 세션 기록 파서는 후속 작업) |
 
 ## 스킬: ai-readiness-cartography
@@ -77,7 +79,16 @@ codex plugin add ai-readiness@ai-readiness-local
 
 - 프로젝트 루트의 `CLAUDE.md`(또는 `AGENTS.md`), `docs/ARCHITECTURE.md`, `docs/ADR.md`를 기준으로 삼는다. harness 스킬의 부트스트랩으로 만든 문서 구성을 전제로 한다.
 - 결과는 5개 항목(아키텍처·기술 스택·테스트·CRITICAL 규칙·빌드)의 ✅/❌ 표와 위반 시 수정 방안. 스크립트 없이 지침(SKILL.md)만으로 동작한다.
-- 일반적인 버그 탐색이나 보안 점검용이 아니다.
+- 일반적인 버그 탐색이나 보안 점검용이 아니다. 그 용도에는 review-code를 쓴다.
+
+## 스킬: review-code
+
+- 대상: `[#PR번호 | 브랜치 | 커밋 | 경로]`, 생략하면 현재 변경 사항. 열린 PR이 있고 리뷰한 커밋이 PR의 최신 커밋이면 PR에 게시하고, 아니면 화면에 출력한다.
+- 리뷰어(`agents/review-*.md`)는 읽기 전용(`Read, Grep, Glob`)이다. 기준은 대상 프로젝트의 `CLAUDE.md`·`AGENTS.md`와 `docs/`에서 읽는다.
+- `--workflow`를 붙이면 리뷰어를 Workflow로 실행한다.
+- threshold-guard 기본 한도에 걸릴 수 있어 `GUARD_MAX_CALLS_PER_MIN`을 90 정도로 올리는 것이 좋다. 자세한 사용법: `skills/review-code/README.md`
+- 테스트: `node --test skills/review-code/tests/*.test.mjs`
+- 의존: `git`, `gh`, Node.js 20+
 
 ## 스킬: improve-token-efficiency
 
