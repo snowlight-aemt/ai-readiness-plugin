@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const script = fileURLToPath(new URL("../post-review.mjs", import.meta.url));
 
 // 네트워크 없이 가짜 gh로 실행한다.
-function run({ state = "OPEN", reviews = [], sha = "abc", extra = [] } = {}) {
+function run({ state = "OPEN", reviews = [], sha = "abc", extra = [], author } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "post-review-"));
   const posted = join(dir, "posted.json");
   writeFileSync(join(dir, "reviews.json"), JSON.stringify([reviews]));
@@ -30,7 +30,7 @@ esac
     body: "요약", comments: [{ path: "a.ts", line: 3, body: "안" }, { path: "a.ts", line: 4, body: "밖" }],
   }));
   const result = spawnSync(process.execPath, [script, "9", sha, input, ...extra], {
-    encoding: "utf8", env: { ...process.env, PATH: dir + delimiter + process.env.PATH },
+    encoding: "utf8", env: { ...process.env, PATH: dir + delimiter + process.env.PATH, ...(author && { REVIEW_AUTHOR: author }) },
   });
   return { ...result, posted: existsSync(posted) ? JSON.parse(readFileSync(posted, "utf8")) : null };
 }
@@ -59,4 +59,14 @@ test("--dry-run은 게시하지 않고 요청만 출력한다", () => {
   assert.equal(status, 0);
   assert.equal(JSON.parse(stdout).comments.length, 1);
   assert.equal(posted, null);
+});
+
+test("REVIEW_AUTHOR로 작성자를 바꾸고, 중복은 같은 작성자끼리만 확인한다", () => {
+  const byClaude = { commit_id: "abc", body: "x 🤖 Claude Code `/review-code`로 작성" };
+  const { status, posted } = run({ author: "Codex", reviews: [byClaude] });
+  assert.equal(status, 0);
+  assert.match(posted.body, /🤖 Codex로 작성$/);
+
+  const byCodex = { commit_id: "abc", body: "x 🤖 Codex로 작성" };
+  assert.equal(run({ author: "Codex", reviews: [byCodex] }).status, 1);
 });

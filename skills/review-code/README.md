@@ -72,5 +72,7 @@ PR에 게시하려면 `gh`에 로그인되어 있어야 한다.
 node <스킬 폴더>/post-review.mjs <PR 번호> <커밋 SHA> <review.json> --dry-run
 ```
 
+다른 도구의 리뷰를 게시할 때는 `REVIEW_AUTHOR=Codex`처럼 작성자 표시를 바꾼다. 같은 커밋의 중복 게시는 작성자별로 막는다.
+
 - 의존: `git`, `gh`(PR 리뷰·게시), Node.js 20+(게시 스크립트)
 - 테스트: `node --test skills/review-code/tests/*.test.mjs`

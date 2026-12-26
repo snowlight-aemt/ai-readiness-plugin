@@ -1,10 +1,11 @@
 // 리뷰 결과를 PR 리뷰 1개(요약 + 인라인 코멘트)로 게시한다.
 // 사용법: node post-review.mjs <PR 번호> <리뷰한 커밋 SHA> <review.json> [--dry-run]
+// REVIEW_AUTHOR 환경 변수로 작성자 표시를 바꾼다. 중복 확인도 이 표시를 기준으로 한다.
 // review.json: { "body": "요약", "comments": [{ "path", "line", "body" }] }
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-const MARKER = "🤖 Claude Code `/review-code`로 작성";
+const MARKER = `🤖 ${process.env.REVIEW_AUTHOR || "Claude Code `/review-code`"}로 작성`;
 const [pr, sha, file, flag] = process.argv.slice(2);
 const dryRun = flag === "--dry-run";
 
