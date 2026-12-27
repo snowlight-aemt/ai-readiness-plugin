@@ -10,6 +10,7 @@
 | `skills/harness/` | 문서(PRD·ADR·ARCHITECTURE) 부트스트랩 → step 설계 → `phases/` 생성 → `execute.py`로 step별 헤드리스 실행·자가 교정·커밋. 호출: `/ai-readiness:harness` |
 | `skills/review/` | Harness 문서(CLAUDE.md·ARCHITECTURE.md·ADR.md) 기준으로 변경 사항이 아키텍처·기술 스택·테스트·CRITICAL 규칙·빌드를 지키는지 체크리스트 표로 보고. 호출: `/ai-readiness:review` |
 | `skills/review-code/` + `agents/` | 변경 사항을 correctness·security·conventions 리뷰어 3개로 병렬 리뷰하고, 검증한 지적을 PR 인라인 코멘트로 게시. 호출: `/ai-readiness:review-code` |
+| `skills/handoff/` | 대화 맥락을 `docs/tmp/`의 인계 문서로 저장하고, 새 세션에서 현재 브랜치의 최신 문서를 읽어 이어간다. 호출: `/ai-readiness:handoff`(저장), `/ai-readiness:handoff load`(불러오기) |
 | `skills/improve-token-efficiency/` | 이 프로젝트의 Claude Code 세션 기록(`~/.claude/projects`)으로 토큰·API 정가 환산 금액·캐시 적중률·어림 점수를 세고 HTML 보고서 생성. 호출: `/ai-readiness:improve-token-efficiency` |
 | `hooks/tdd-guard.sh` | Edit/Write(Codex는 apply_patch)로 JS/TS 구현 파일을 쓰기 전에 테스트 파일이 있는지 확인하고, 없으면 차단 |
 | `hooks/cost-gate.sh` | 세션 누적 토큰이 임계값(기본 5M)의 배수를 넘을 때마다 도구 실행을 멈추고 계속할지 확인 요청 (Codex는 1회 차단) |
@@ -89,6 +90,13 @@ codex plugin add ai-readiness@ai-readiness-local
 - threshold-guard 기본 한도에 걸릴 수 있어 `GUARD_MAX_CALLS_PER_MIN`을 90 정도로 올리는 것이 좋다. 자세한 사용법: `skills/review-code/README.md`
 - 테스트: `node --test skills/review-code/tests/*.test.mjs`
 - 의존: `git`, `gh`, Node.js 20+
+
+## 스킬: handoff
+
+- 저장: `docs/tmp/handoff-<yyyymmdd>-<번호>-<브랜치>.md`를 항상 새 파일로 만든다. 커밋하거나 `.gitignore`를 고치지 않는다.
+- 불러오기(`load`): 현재 브랜치의 최신 문서를 읽고, 문서를 쓴 뒤 달라진 상태를 확인해 요약한다.
+- 문서에는 대화 내용이 들어가므로 커밋하기 전에 확인한다. 작업이 끝나면 사용자 확인을 받고 지운다.
+- 스크립트 없이 지침(SKILL.md)만으로 동작한다.
 
 ## 스킬: improve-token-efficiency
 
