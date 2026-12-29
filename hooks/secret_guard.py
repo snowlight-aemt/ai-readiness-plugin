@@ -21,7 +21,15 @@ SAFE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 # 셸 명령을 경로 후보로 나누는 글자들. 따옴표 안(python -c "open('.env')")까지 보려고 shlex 대신 단순하게 자른다.
 TOKEN_SPLIT = re.compile(r"[\s'\"`=<>;|&(){}\[\],:@$]+")
 # 이름이 나와도 내용을 읽지 않는 부분: 위험한 파일을 git에서 빼거나 확인만 하는 명령, 검색에서 제외하는 옵션
-HARMLESS = re.compile(r"\bgit\s+(rm\s+(-r\s+)?--cached|restore\s+--staged|check-ignore)\s[^;&|<>`$\n]*|--exclude=\S+")
+HARMLESS = re.compile(r"\bgit\s+(rm\s+(-r\s+)?--cached|restore\s+--staged|check-ignore)\s[^;&|<>`$\n]*|--exclude=[^\s;&|<>`$()]+")
+
+# 따옴표 친 heredoc의 본문은 cat/tee가 파일에 쓰는 데이터일 뿐이다(Write의 content와 같다).
+# 명령 전체가 아래 형태로만 이뤄졌을 때만 뺀다. 모르는 것이 하나라도 있으면 본문까지 검사한다.
+WORD = r'(?:"[\w./~$*+%@:=-]+"|[\w./~$*+%@:=-]+)'
+INERT = re.compile(rf"(?!(?i:\w*path)=)[A-Za-z_]\w*={WORD}|(?:mkdir|cd|ls|wc|chmod)(?:[ \t]+{WORD})*")
+REDIR = rf"[ \t]*>>?[ \t]*{WORD}"
+DATA_HEREDOC = re.compile(
+    rf"(?:cat(?:{REDIR})?|tee(?:[ \t]+{WORD})+)[ \t]*<<[ \t]*(['\"])(\w+)\1(?:{REDIR})?")
 
 
 def is_dangerous(path):
@@ -29,6 +37,21 @@ def is_dangerous(path):
     if name.endswith(SAFE_SUFFIXES):
         return False
     return path.endswith(".aws/credentials") or any(fnmatch.fnmatch(name, p) for p in DANGEROUS)
+
+
+def strip_data_heredocs(command):
+    """데이터로만 쓰이는 heredoc 본문을 뺀 명령. 확신할 수 없으면 원본을 그대로 돌려준다."""
+    kept, lines = [], iter(command.split("\n"))
+    for line in lines:
+        kept.append(line)
+        *before, last = [p.strip(" \t") for p in line.split("&&")]
+        heredoc = DATA_HEREDOC.fullmatch(last)
+        if not all(INERT.fullmatch(p) for p in before) or not (
+                heredoc or INERT.fullmatch(last) or not line.strip(" \t")):
+            return command
+        if heredoc and heredoc[2] not in lines:  # 종료 줄까지 건너뛴다. 없으면 원본을 검사한다
+            return command
+    return "\n".join(kept)
 
 
 def mentioned_files(command, cwd):
@@ -83,6 +106,7 @@ def git_calls(command, cwd):
 
 
 def check_shell(command, cwd):
+    command = strip_data_heredocs(command)
     files = mentioned_files(command, cwd)
     if files:
         return "접근", files

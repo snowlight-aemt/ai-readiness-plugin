@@ -132,7 +132,7 @@ codex plugin add ai-readiness@ai-readiness-local
 
 - 대상: Read·Edit·Write·NotebookEdit·Grep·Bash·Monitor(Codex는 Bash·apply_patch) 실행 직전
 - 위험한 파일: `.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` 등 SSH 개인 키, `credentials.json`, `.aws/credentials`, `.netrc`, `.pgpass`. `.example`·`.sample`·`.template`·`.dist`로 끝나면 허용
-- 접근: 파일 경로나 셸 명령에 위험한 파일 이름이 나오면 차단. 내용을 읽지 않는 `git rm --cached`·`git restore --staged`·`git check-ignore`와 `--exclude=` 옵션은 허용
+- 접근: 파일 경로나 셸 명령에 위험한 파일 이름이 나오면 차단. 내용을 읽지 않는 `git rm --cached`·`git restore --staged`·`git check-ignore`와 `--exclude=` 옵션은 허용. `cat`·`tee`로 파일에 쓰는 따옴표 친 heredoc(`<<'EOF'`)의 본문은 명령 전체가 `mkdir`·`wc` 같은 무해한 명령뿐일 때만 검사하지 않는다
 - 커밋: 스테이징된 파일(`-a`면 수정된 파일, 같은 명령에 `git add`가 있으면 새 파일까지)에 있으면 차단. 추적에서 빼는 커밋은 허용
 - push: 아직 원격에 없는 커밋에 있으면 차단. 나중 커밋에서 지웠어도 이력에 남으므로 차단한다.
 - 한계: 파일 **이름**만 본다. 다른 이름의 파일이나 로그에 복사된 키 값, 셸 변수·와일드카드로 이름을 숨긴 명령, 위험한 파일을 스스로 읽는 프로그램(`npm run dev` 등)은 막지 못한다. 이름만 언급하는 명령(커밋 메시지의 `.env` 등)도 막힌다. 사용자가 터미널에서 직접 하는 git 명령에는 적용되지 않는다.

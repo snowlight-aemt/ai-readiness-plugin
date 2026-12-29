@@ -62,6 +62,41 @@ class AccessTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertDenied(run_hook("Bash", {"command": cmd}))
 
+    def test_exclude_option_does_not_hide_the_next_command(self):
+        for cmd in ("grep -r K . --exclude=x;cat<.env", "grep -r K . --exclude=x|cat<.env",
+                    "grep -r K . --exclude=$(cat<.env)"):
+            with self.subTest(cmd=cmd):
+                self.assertDenied(run_hook("Bash", {"command": cmd}))
+
+    def test_data_heredoc_body_is_not_access(self):
+        body = "\n- `.env` 파일은 열지 않는다\ncat .env\nEOF"
+        for cmd in ("cat > a.md <<'EOF'" + body, "cat >> a.md <<'EOF'" + body, 'cat > a.md <<"EOF"' + body,
+                    "cat <<'EOF' > a.md" + body, "tee a.md <<'EOF'" + body,
+                    "mkdir -p d && cat > d/a <<'EOF'" + body + "\nwc -l d/a",
+                    "D=~/x\nmkdir -p $D/r\ncat > $D/a.md <<'EOF'" + body + "\ncat > $D/r/b.md <<'EOF'" + body
+                    + "\nwc -l $D/a.md $D/r/*"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(run_hook("Bash", {"command": cmd}))
+
+    def test_heredoc_that_may_run_or_expand_is_denied(self):
+        body = "\ncat .env\nEOF"
+        data = "cat > a <<'EOF'\nx\nEOF\n"
+        commands = [f"{runner} <<'EOF'{body}" for runner in
+                    ("bash", "sh", "python3", "node", "bash -s", "sudo bash", "ssh h", "cat > >(bash)")]
+        commands += [
+            "cat <<'EOF' | bash" + body, "cat > a <<'EOF' | sh" + body, "(\ncat <<'EOF'" + body + "\n) | bash",
+            "cat > a <<EOF\n$(cat .env)\nEOF",  # 따옴표가 없으면 본문이 확장된다
+            data + "cat .env", data + "cp .env x", data + "echo A=1 > .env",
+            "cat > .env <<'EOF'\nA=1\nEOF", "tee .env <<'EOF'\nA=1\nEOF", "cat .env - <<'EOF'\nx\nEOF",
+            "cat > $(cat .env) <<'EOF'\nx\nEOF",
+            "cat > a.sh <<'EOF'" + body + "\nbash a.sh", "cat > a.sh <<'EOF'" + body + "\n./a.sh",
+            "cat <<X\ncat > a <<'EOF'\n$(cat .env)\nEOF\nX", "echo \"\ncat > a <<'EOF'\n$(cat .env)\nEOF\n\"",
+            "cat() { bash; }\ncat <<'EOF'" + body, "PATH=$D\ncat > a <<'EOF'" + body, "path=x\ncat > a <<'EOF'" + body,
+            "cat > a <<'EOF'\ncat .env", "cat > a <<'EOF'\nx\nEOF \ncat .env", "cat > a <<'EOF'\r\nx\r\nEOF\r\ncat .env"]
+        for cmd in commands:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(run_hook("Bash", {"command": cmd}))
+
     def test_key_file_in_shell_only_when_it_exists(self):
         with tempfile.TemporaryDirectory() as d:
             open(os.path.join(d, "server.key"), "w").close()
