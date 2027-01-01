@@ -11,6 +11,7 @@
 | `skills/review/` | Harness 문서(CLAUDE.md·ARCHITECTURE.md·ADR.md) 기준으로 변경 사항이 아키텍처·기술 스택·테스트·CRITICAL 규칙·빌드를 지키는지 체크리스트 표로 보고. 호출: `/ai-readiness:review` |
 | `skills/review-code/` + `agents/` | 변경 사항을 correctness·security·conventions 리뷰어 3개로 병렬 리뷰하고, 검증한 지적을 PR 인라인 코멘트로 게시. 호출: `/ai-readiness:review-code` |
 | `skills/owasp-scan/` | OWASP Top 10:2025(A01~A10) 기준으로 저장소 전체를 정적 점검해 보고서(Markdown·HTML)를 만들고, 비공개 저장소면 확정 지적을 이슈로 등록. 호출: `/ai-readiness:owasp-scan` |
+| `skills/supabase-advisors/` | Supabase `get_advisors`의 보안·성능·상태 지적을 프로젝트 코드·문서와 대조해 채점하고 HTML 제안서를 만든다. 사용자가 번호로 요청한 항목만 개선. 호출: `/ai-readiness:supabase-advisors` |
 | `skills/handoff/` | 대화 맥락을 `docs/tmp/`의 인계 문서로 저장하고, 새 세션에서 현재 브랜치의 최신 문서를 읽어 이어간다. 호출: `/ai-readiness:handoff`(저장), `/ai-readiness:handoff load`(불러오기) |
 | `skills/improve-token-efficiency/` | 이 프로젝트의 Claude Code 세션 기록(`~/.claude/projects`)으로 토큰·API 정가 환산 금액·캐시 적중률·어림 점수를 세고 HTML 보고서 생성. 호출: `/ai-readiness:improve-token-efficiency` |
 | `hooks/tdd-guard.sh` | Edit/Write(Codex는 apply_patch)로 JS/TS 구현 파일을 쓰기 전에 테스트 파일이 있는지 확인하고, 없으면 차단 |
@@ -101,6 +102,15 @@ codex plugin add ai-readiness@ai-readiness-local
 - 읽기 도구만 주는 CI에서도 쓸 수 있다. 입력 파일과 출력은 `SKILL.md`의 "읽기 전용 환경"을 따른다.
 - 테스트: `node --test skills/owasp-scan/tests/*.test.mjs`
 - 의존: `git`, `gh`(이슈 등록), Node.js 20+
+
+## 스킬: supabase-advisors
+
+- 제안과 개선을 나눠 쓴다. 처음에는 제안서만 만들고, 사용자가 번호로 요청한 항목만 마이그레이션을 작성한다. 원격 적용 전에 SQL을 보여 주고 다시 승인받는다.
+- 제안서는 실행한 저장소의 `.db-advisors/`에 쓴다. DB 약점이 들어 있으니 `.gitignore`에 넣고 공유에 주의한다.
+- DB 용도(개발·운영)와 보류 결정은 대상 프로젝트의 `docs/DB_ADVISORS.md`에 기록한다.
+- 채점 기준: `skills/supabase-advisors/references/rubric.md`
+- 스크립트 없이 지침(SKILL.md)과 HTML 템플릿만으로 동작한다.
+- 의존: Supabase MCP, Supabase CLI v3(`npx supabase`, 원격 적용), `git`
 
 ## 스킬: handoff
 

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<!-- 사용법: 이 파일을 복사한 뒤 {{자리}}를 채우고, "반복" 블록은 항목 수만큼 늘린다. <style>과 구조는 그대로 둔다.
+     다 채우면 안내 주석을 모두 지운다. 점수의 뜻과 계산 규칙은 references/rubric.md를 따른다. -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DB 개선 제안 · {{프로젝트}}</title>
+<style>
+:root{--canvas:#fff;--surface:#f7f7f7;--strong:#eef0f3;--line:#dee1e6;--ink:#0a0b0d;--body:#5b616e;--accent:#2563eb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--surface);color:var(--ink);font:400 16px/1.625 Pretendard,"Pretendard Variable",-apple-system,BlinkMacSystemFont,system-ui,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+main{max-width:1100px;margin:0 auto;padding:48px 24px;display:grid;gap:24px}
+main>*{min-width:0}
+h1{font-size:36px;line-height:1.25;font-weight:500;margin:0 0 8px}
+h2{font-size:20px;line-height:28px;font-weight:600;margin:0 0 16px}
+p{margin:0}.sub{color:var(--body)}
+.card{background:var(--canvas);border-radius:24px;padding:32px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:12px;border-bottom:1px solid var(--line)}
+tr:last-child>*{border-bottom:0}
+thead th{font-size:13px;font-weight:500;color:var(--body);white-space:nowrap}
+tbody th{font-weight:600}
+.num{white-space:nowrap}.total{font-size:20px;font-weight:600;white-space:nowrap}
+.name{min-width:200px}.why{min-width:220px}.level{min-width:130px}.tone{color:var(--body)}
+h3{font-size:16px;line-height:24px;font-weight:600;margin:24px 0 8px}
+code{font:400 13px/1.6 ui-monospace,Menlo,monospace}
+.badge{display:inline-block;background:var(--strong);border-radius:9999px;padding:4px 12px;font-size:12px;line-height:16px;font-weight:600;white-space:nowrap}
+a{color:var(--accent)}a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.head{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:16px}.head h2{margin:0}
+dl{display:grid;grid-template-columns:120px minmax(0,1fr);gap:12px;margin:24px 0 0}dt{color:var(--body)}dd{margin:0}
+pre{background:var(--surface);border-radius:16px;padding:16px;margin:0;overflow-x:auto;font:400 13px/1.6 ui-monospace,Menlo,monospace;white-space:pre}
+@media(max-width:600px){.card{padding:20px}dl{grid-template-columns:minmax(0,1fr);gap:4px}dd{margin-bottom:12px}}
+@media print{body{background:#fff}.card{padding:16px 0;break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+
+<header>
+<h1>DB 개선 제안</h1>
+<p class="sub">{{프로젝트}} ({{project ref}}) · {{YYYY-MM-DD HH:MM}}</p>
+<!-- 확인하지 못한 종류는 "0건" 대신 "확인 못 함" -->
+<p class="sub">advisor 지적: 보안 {{N건}} · 성능 {{N건}} · 상태 {{N건}} · 이미 보류해서 뺀 지적 {{N}}건</p>
+</header>
+
+<section class="card">
+<h2>총평</h2>
+<p>{{결론 두세 문장}}</p>
+<dl>
+<dt>잘 되어 있는 것</dt><dd>{{직접 확인한 것}}</dd>
+<dt>확인한 범위</dt><dd>{{문서, 코드, 조회}}</dd>
+<dt>확인하지 못한 것</dt><dd>{{없으면 "없어요."}}</dd>
+</dl>
+</section>
+
+<section class="card">
+<h2>한눈에 보기</h2>
+<!-- 항목이 없으면 아래 표 대신 <p>제안할 항목이 없어요.</p> -->
+<div class="scroll"><table>
+<thead><tr><th>번호</th><th>항목</th><th>필요성</th><th>순서</th><th>준비도</th><th>진행 방식</th><th>판정</th></tr></thead>
+<tbody>
+<!-- 반복: 항목마다 한 행, 필요성이 높은 순 -->
+<tr><td class="num">{{번호}}</td><th scope="row" class="name"><a href="#item-{{번호}}">{{제목}}</a></th><td class="total">{{필요성}} / 12</td><td class="num">{{순서}}</td><td class="total">{{준비도}} / 12</td><td class="num">{{진행 방식}}</td><td><span class="badge">{{판정}}</span></td></tr>
+<!-- /반복 -->
+</tbody>
+</table></div>
+</section>
+
+<section class="card">
+<h2>요청하는 방법</h2>
+<p>아직 아무것도 고치지 않았어요. 개선할 항목의 번호를 Claude Code에 적어 주세요. 예: "1번 개선해줘", "3번은 보류로 기록해줘". 요청하지 않은 항목은 그대로 둬요.</p>
+</section>
+
+<!-- 반복: 항목마다 한 카드, 위 표와 같은 순서 -->
+<section class="card" id="item-{{번호}}">
+<div class="head"><h2>{{번호}}. {{제목}}</h2><span class="badge">{{판정}}</span></div>
+<p>{{한 줄 요약}}</p>
+<dl>
+<dt>지금 상태</dt><dd>{{확인한 사실}}</dd>
+<dt>그대로 두면</dt><dd>{{누가 무엇을 할 때 어떤 일이 생기는지}}</dd>
+</dl>
+<h3>필요성 {{식}} / 12점 · {{순서}}</h3>
+<div class="scroll"><table>
+<thead><tr><th>평가 기준</th><th>점수</th><th>점수의 뜻</th><th>근거</th><th>한 단계 위가 아닌 이유</th></tr></thead>
+<tbody>
+<tr><th scope="row" class="num">실제 위험</th><td class="num">{{실제 위험 점수}} / 4</td><td class="level">{{rubric.md의 해당 칸}}</td><td class="why">{{근거와 출처}}</td><td class="why tone">{{이유 또는 최고점}}</td></tr>
+<tr><th scope="row" class="num">앱 영향</th><td class="num">{{앱 영향 점수}} / 4</td><td class="level">{{rubric.md의 해당 칸}}</td><td class="why">{{근거와 출처}}</td><td class="why tone">{{이유 또는 최고점}}</td></tr>
+<tr><th scope="row" class="num">발생 가능성</th><td class="num">{{발생 가능성 점수}} / 4</td><td class="level">{{rubric.md의 해당 칸}}</td><td class="why">{{근거와 출처}}</td><td class="why tone">{{이유 또는 최고점}}</td></tr>
+</tbody>
+</table></div>
+<h3>준비도 {{식}} / 12점 · {{진행 방식}}</h3>
+<div class="scroll"><table>
+<thead><tr><th>평가 기준</th><th>점수</th><th>점수의 뜻</th><th>근거</th><th>한 단계 위가 아닌 이유</th></tr></thead>
+<tbody>
+<tr><th scope="row" class="num">수정 안전성</th><td class="num">{{수정 안전성 점수}} / 4</td><td class="level">{{rubric.md의 해당 칸}}</td><td class="why">{{근거와 출처}}</td><td class="why tone">{{이유 또는 최고점}}</td></tr>
+<tr><th scope="row" class="num">근거 확실성</th><td class="num">{{근거 확실성 점수}} / 4</td><td class="level">{{rubric.md의 해당 칸}}</td><td class="why">{{근거와 출처}}</td><td class="why tone">{{이유 또는 최고점}}</td></tr>
+<tr><th scope="row" class="num">작업 부담</th><td class="num">{{작업 부담 점수}} / 4</td><td class="level">{{rubric.md의 해당 칸}}</td><td class="why">{{근거와 출처}}</td><td class="why tone">{{이유 또는 최고점}}</td></tr>
+</tbody>
+</table></div>
+<h3>제안 내용</h3>
+<!-- 판정별로 필요한 줄은 rubric.md 6절. 해당하지 않는 줄은 지운다 -->
+<dl>
+<dt>제안</dt><dd>{{할 일}}</dd>
+<dt>고치면 달라지는 점</dt><dd>{{좋아지는 것과 그대로인 것}}</dd>
+<dt>다른 방법</dt><dd>{{대안과 고르지 않은 이유}}</dd>
+<dt>주의할 점</dt><dd>{{부작용, 비용}}</dd>
+<dt>확인 방법</dt><dd>{{쿼리나 동작, 전후 기대값}}</dd>
+<dt>되돌리는 방법</dt><dd>{{SQL이나 설정}}</dd>
+<dt>SQL 초안</dt><dd><pre>{{SQL}}</pre></dd>
+<dt>재검토 조건</dt><dd>{{다음에 확인할 수 있는 사실}}</dd>
+<dt>advisor 원문</dt><dd><a href="{{remediation URL}}" target="_blank" rel="noopener noreferrer">{{advisor 이름}}</a> ({{level}})</dd>
+</dl>
+</section>
+<!-- /반복 -->
+
+<section class="card">
+<h2>채점 기준</h2>
+<p>필요성은 고쳐야 하는 정도이고 순서를 정해요. 준비도는 지금 바로 고쳐도 되는 정도예요. 고칠지는 점수만이 아니라 판정과 근거를 보고 정해요.</p>
+<!-- 아래 표는 모두 rubric.md 1절과 4절을 그대로 옮긴다 -->
+<h3>필요성</h3>
+<div class="scroll"><table>
+<thead><tr><th>평가 기준</th><th>1점</th><th>2점</th><th>3점</th><th>4점</th></tr></thead>
+<tbody>
+<!-- 반복 -->
+<tr><th scope="row" class="num">{{기준}}</th><td class="level">{{1점}}</td><td class="level">{{2점}}</td><td class="level">{{3점}}</td><td class="level">{{4점}}</td></tr>
+<!-- /반복 -->
+</tbody>
+</table></div>
+<h3>준비도</h3>
+<div class="scroll"><table>
+<thead><tr><th>평가 기준</th><th>1점</th><th>2점</th><th>3점</th><th>4점</th></tr></thead>
+<tbody>
+<!-- 반복 -->
+<tr><th scope="row" class="num">{{기준}}</th><td class="level">{{1점}}</td><td class="level">{{2점}}</td><td class="level">{{3점}}</td><td class="level">{{4점}}</td></tr>
+<!-- /반복 -->
+</tbody>
+</table></div>
+<h3>점수 구간</h3>
+<p>{{필요성 구간별 순서와 준비도 구간별 진행 방식}}</p>
+</section>
+
+</main>
+</body>
+</html>
