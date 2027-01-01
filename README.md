@@ -10,7 +10,7 @@
 | `skills/harness/` | 문서(PRD·ADR·ARCHITECTURE) 부트스트랩 → step 설계 → `phases/` 생성 → `execute.py`로 step별 헤드리스 실행·자가 교정·커밋. 호출: `/ai-readiness:harness` |
 | `skills/review/` | Harness 문서(CLAUDE.md·ARCHITECTURE.md·ADR.md) 기준으로 변경 사항이 아키텍처·기술 스택·테스트·CRITICAL 규칙·빌드를 지키는지 체크리스트 표로 보고. 호출: `/ai-readiness:review` |
 | `skills/review-code/` + `agents/` | 변경 사항을 correctness·security·conventions 리뷰어 3개로 병렬 리뷰하고, 검증한 지적을 PR 인라인 코멘트로 게시. 호출: `/ai-readiness:review-code` |
-| `skills/owasp-scan/` | OWASP Top 10:2025(A01~A10) 기준으로 저장소 전체를 정적 점검해 보고서를 만들고, 비공개 저장소면 확정 지적을 이슈로 등록. 호출: `/ai-readiness:owasp-scan` |
+| `skills/owasp-scan/` | OWASP Top 10:2025(A01~A10) 기준으로 저장소 전체를 정적 점검해 보고서(Markdown·HTML)를 만들고, 비공개 저장소면 확정 지적을 이슈로 등록. 호출: `/ai-readiness:owasp-scan` |
 | `skills/handoff/` | 대화 맥락을 `docs/tmp/`의 인계 문서로 저장하고, 새 세션에서 현재 브랜치의 최신 문서를 읽어 이어간다. 호출: `/ai-readiness:handoff`(저장), `/ai-readiness:handoff load`(불러오기) |
 | `skills/improve-token-efficiency/` | 이 프로젝트의 Claude Code 세션 기록(`~/.claude/projects`)으로 토큰·API 정가 환산 금액·캐시 적중률·어림 점수를 세고 HTML 보고서 생성. 호출: `/ai-readiness:improve-token-efficiency` |
 | `hooks/tdd-guard.sh` | Edit/Write(Codex는 apply_patch)로 JS/TS 구현 파일을 쓰기 전에 테스트 파일이 있는지 확인하고, 없으면 차단 |
@@ -96,6 +96,7 @@ codex plugin add ai-readiness@ai-readiness-local
 
 - 대상: `[경로] [--no-issues]`, 경로를 생략하면 저장소 전체. 코드는 고치지 않는다.
 - 보고서는 실행한 저장소의 `.security-scan/`(`.gitignore` 포함)에 쓴다. 고치기 전 취약점이 들어 있으니 공유에 주의한다.
+- 사용자가 볼 HTML은 `scripts/render-report.mjs`가 Markdown 보고서를 변환해 만든다. 외부 자원 없는 한 파일이다. Markdown은 재스캔 비교에 쓴다.
 - 이슈는 비공개 저장소에만 등록하고, 같은 지적은 닫힌 이슈까지 찾아 건너뛴다.
 - 읽기 도구만 주는 CI에서도 쓸 수 있다. 입력 파일과 출력은 `SKILL.md`의 "읽기 전용 환경"을 따른다.
 - 테스트: `node --test skills/owasp-scan/tests/*.test.mjs`
